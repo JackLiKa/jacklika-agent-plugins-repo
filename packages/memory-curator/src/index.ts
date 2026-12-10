@@ -44,6 +44,15 @@ export interface Config {
   /** Vault-relative directory where shared curated notes live. */
   notesDir?: string
   /**
+   * Automatic category routing for shared captures: `<category directory>` →
+   * `<tags that select it>`. A capture that names no `category` and no `id` is
+   * placed under `<notesDir>/<category>/<slug>.md` when one of its tags matches
+   * the first entry's selector list (YAML order). Captures that match nothing
+   * keep the flat `<notesDir>/<slug>.md` layout, so enabling this never moves
+   * an existing note.
+   */
+  categories?: Record<string, string[]>
+  /**
    * Optional compaction of per-turn auto-capture notes. Disabled by default;
    * when enabled, old session captures are archived and no longer appear in
    * default search results.
@@ -72,6 +81,7 @@ export const Config: z<Config> = z.object({
   conflictPolicy: z.union(['ask', 'skip']).default('ask'),
   defaultScope: z.union(['shared', 'private']).default('shared'),
   notesDir: z.string().default('shared/notes'),
+  categories: z.dict(z.array(z.string())).default({}),
   autoCaptureCompact: z.object({
     enabled: z.boolean().default(false),
     keepSessions: z.number().default(0),
@@ -157,11 +167,63 @@ function isSafeNoteId(id: string): boolean {
   return !id.split('/').some(segment => segment === '..' || segment === '.')
 }
 
+/** Maximum length of one category directory name. */
+const MAX_CATEGORY_LENGTH = 64
+
+/**
+ * A category is one vault-relative directory segment. Rejecting separators and
+ * a leading dot keeps it from escaping the notes directory or landing in a
+ * dot-directory that the vault index skips, which would make the note
+ * invisible to search and graph queries.
+ */
+function isSafeCategory(category: string): boolean {
+  if (category === '' || category.length > MAX_CATEGORY_LENGTH) return false
+  if (category !== category.trim()) return false
+  if (category.startsWith('.') || category.includes('/') || category.includes('\\')) return false
+  if (/^[A-Za-z]:/.test(category)) return false
+  // eslint-disable-next-line no-control-regex
+  return !/[\u0000-\u001f\u007f]/.test(category)
+}
+
+/** Fold a tag to its comparison form so selectors match regardless of case or width. */
+function normalizeTag(tag: string): string {
+  return tag.normalize('NFC').toLowerCase().trim()
+}
+
+/**
+ * Resolve the category directory for one capture. An explicit `category` wins;
+ * otherwise the first configured category whose selectors intersect the
+ * capture's tags applies. No match returns `undefined`, which keeps the flat
+ * layout that existed before categories were configured.
+ * @param explicit - caller-supplied category, validated before use.
+ * @param tags - tags that will be written into the note frontmatter.
+ * @param categories - configured category → selector tags, in YAML order.
+ */
+function resolveCaptureCategory(
+  explicit: string | undefined,
+  tags: string[],
+  categories: Record<string, string[]>,
+): string | undefined {
+  if (explicit !== undefined && explicit !== '') {
+    if (!isSafeCategory(explicit)) {
+      throw new Error(`memory-curator: invalid category ${JSON.stringify(explicit)}: a category must be one vault-relative directory segment without separators or a leading dot`)
+    }
+    return explicit
+  }
+  const normalizedTags = new Set(tags.map(normalizeTag))
+  for (const [category, selectors] of Object.entries(categories)) {
+    if (!isSafeCategory(category)) continue
+    if (selectors.some(selector => normalizedTags.has(normalizeTag(selector)))) return category
+  }
+  return undefined
+}
+
 function resolveNoteId(
   id: string | undefined,
   title: string,
   scope: 'shared' | 'private',
   notesDir: string,
+  category?: string,
 ): string {
   if (id !== undefined && id !== '') {
     const withExt = ensureMdExtension(id)
@@ -172,7 +234,8 @@ function resolveNoteId(
     return withExt.startsWith('shared/') ? withExt : `${notesDir}/${withExt.replace(/^\//, '')}`
   }
   const slug = slugify(title)
-  return scope === 'private' ? `${slug}.md` : `${notesDir}/${slug}.md`
+  const relative = category === undefined ? `${slug}.md` : `${category}/${slug}.md`
+  return scope === 'private' ? relative : `${notesDir}/${relative}`
 }
 
 function textFromContent(content: ContentBlock[]): string {
@@ -275,8 +338,10 @@ function overwriteFrontmatter(
   tags: string[],
   now: string,
   provenance: ProvenanceFields,
+  category?: string,
 ): Record<string, unknown> {
   const frontmatter: Record<string, unknown> = { ...existing?.frontmatter, title, tags, ...provenance }
+  if (category !== undefined) frontmatter.category = category
   const created = existing?.frontmatter.created
   frontmatter.created = typeof created === 'string' && created !== '' ? created : now
   if (existing !== undefined) frontmatter.updated = now
@@ -296,6 +361,16 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const resolved = config as ResolvedConfig
+  // A malformed category would silently route captures into a directory the
+  // vault index skips, so fail at load instead of at the first capture.
+  for (const [category, selectors] of Object.entries(resolved.categories)) {
+    if (!isSafeCategory(category)) {
+      throw new Error(`memory-curator: invalid category ${JSON.stringify(category)}: a category must be one vault-relative directory segment without separators or a leading dot`)
+    }
+    if (selectors.some(selector => selector.trim() === '')) {
+      throw new Error(`memory-curator: category ${JSON.stringify(category)} has an empty tag selector`)
+    }
+  }
   const approval = ctx.get('approval') as ApprovalService | undefined
   // `DSH_MEMORY_CONFLICT_POLICY` is a headless escape hatch: it can only
   // relax the policy, never tighten it — an explicit config or per-call
@@ -362,7 +437,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'memory_capture',
-    description: 'Persist durable knowledge to the memory vault. Call this at the end of a significant task to capture decisions, discovered APIs, project conventions, fixes, or user preferences. It checks for conflicting notes, asks for approval when a conflict is found, and writes the captured note to the shared curated zone by default. Set requireExisting to replace an existing note with one current version without conflict approval; use mode: append only for genuinely additive material.',
+    description: 'Persist durable knowledge to the memory vault. Call this at the end of a significant task to capture decisions, discovered APIs, project conventions, fixes, or user preferences. It checks for conflicting notes, asks for approval when a conflict is found, and writes the captured note to the shared curated zone by default. Set requireExisting to replace an existing note with one current version without conflict approval; use mode: append only for genuinely additive material. Pass category to file the note under a category subdirectory, or configure categories so matching tags route it automatically; an explicit id always wins.',
     parameters: {
       title: {
         type: 'string',
@@ -380,7 +455,11 @@ export function apply(ctx: Context, config: Config): void {
       },
       id: {
         type: 'string',
-        description: 'Optional explicit vault-relative note id. If omitted, it is derived from the title as <notesDir>/<slug>.md.',
+        description: 'Optional explicit vault-relative note id. If omitted, it is derived from the title as <notesDir>/<slug>.md, or <notesDir>/<category>/<slug>.md when a category applies.',
+      },
+      category: {
+        type: 'string',
+        description: 'Optional category directory for a shared capture without an explicit id (one path segment, e.g. "audit"). An explicit id wins. When omitted, configured categories route the note by matching its tags.',
       },
       tags: {
         type: 'array',
@@ -426,11 +505,17 @@ export function apply(ctx: Context, config: Config): void {
     async execute(args, exec) {
       const scope = args.scope ?? resolved.defaultScope
       const notesDir = scope === 'shared' ? resolved.notesDir : ''
-      const targetId = resolveNoteId(args.id, args.title, scope, notesDir)
+      const tags = Array.isArray(args.tags) ? args.tags.map(String) : []
+      // An explicit id names the exact note, so category routing only applies
+      // to a title-derived id. Resolving it first also validates a caller's
+      // category before any read or write happens.
+      const category = typeof args.id === 'string' && args.id !== ''
+        ? undefined
+        : resolveCaptureCategory(args.category, tags, resolved.categories)
+      const targetId = resolveNoteId(args.id, args.title, scope, notesDir, category)
       const requireExisting = args.requireExisting === true
       const explicitId = typeof args.id === 'string' && args.id !== ''
       const mode = args.mode ?? (requireExisting ? 'overwrite' : 'append')
-      const tags = Array.isArray(args.tags) ? args.tags.map(String) : []
 
       const [titleSearch, targetNote] = await Promise.all([
         callTool<SearchPage>(ctx, exec, 'wiki_search', { query: args.title, exactTitle: args.title }),
@@ -521,10 +606,14 @@ export function apply(ctx: Context, config: Config): void {
       // Append remains available when the caller requests additive material.
       const exists = requireExisting ? targetNote !== undefined : conflictExists
       const appending = exists && mode === 'append'
+      // A conflict can redirect the capture to an existing note elsewhere in
+      // the vault; only a capture that actually lands on its derived path
+      // carries the routing category in frontmatter and in the response.
+      const appliedCategory = finalId === targetId ? category : undefined
       const writeMode: 'append' | 'overwrite' = appending ? 'append' : 'overwrite'
       const provenance = pickProvenance(args as Record<string, unknown>)
       ctx.logger?.debug(`memory-curator: capture target=${finalId} conflicts=${conflicts.length} writeMode=${writeMode} requireExisting=${requireExisting}`)
-      const overwrite = appending ? undefined : overwriteFrontmatter(selectedNote, args.title, tags, now, provenance)
+      const overwrite = appending ? undefined : overwriteFrontmatter(selectedNote, args.title, tags, now, provenance, appliedCategory)
       const headingPrefix = /^#\s/.test(args.summary.trimStart()) ? '' : `# ${args.title}\n\n`
       const content = appending
         ? appendContent
@@ -547,6 +636,7 @@ export function apply(ctx: Context, config: Config): void {
         conflict: conflictExists && !requireExisting,
         version: writeResult.version,
       }
+      if (appliedCategory !== undefined) response.category = appliedCategory
       if (typeof writeResult.created === 'string' && writeResult.created !== '') response.created = writeResult.created
       if (typeof writeResult.updated === 'string' && writeResult.updated !== '') response.updated = writeResult.updated
       if (typeof writeResult.committed === 'boolean') response.committed = writeResult.committed

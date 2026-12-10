@@ -42,7 +42,7 @@ async function vaultDir(): Promise<string> {
   return dir
 }
 
-async function boot(vaultRoot: string, approval?: { request: (details: { reason: string; displayReason: { en: string } }) => Promise<string> }, filesystemConfig: string[] = [], withScope = false, withGit = false, withGraph = false): Promise<Context> {
+async function boot(vaultRoot: string, approval?: { request: (details: { reason: string; displayReason: { en: string } }) => Promise<string> }, filesystemConfig: string[] = [], withScope = false, withGit = false, withGraph = false, curatorConfig: string[] = []): Promise<Context> {
   root = await mkdtemp(join(tmpdir(), 'dsh-curator-loader-'))
   const configPath = join(root, 'cordis.yml')
   await writeFile(configPath, [
@@ -53,6 +53,7 @@ async function boot(vaultRoot: string, approval?: { request: (details: { reason:
     "- name: '@jacklika/dsh-memory-curator'",
     '  config:',
     ...(withGit ? ['    autoCaptureCompact:', '      enabled: true', '      keepSessions: 2'] : []),
+    ...curatorConfig,
     "- name: '@jacklika/dsh-tool-memory-filesystem'",
     '  config:',
     `    vaultRoot: ${vaultRoot}`,
@@ -685,6 +686,126 @@ describe('memory-curator real Loader composition through cordis.yml', () => {
     expect(out2.created).toBe(out1.created)
     expect(out2.updated).toMatch(/\+08:00$/)
     expect(out2.version).not.toBe(out1.version)
+  })
+
+  it('files an explicit category under the notes directory and records it in frontmatter', async () => {
+    const vault = await vaultDir()
+    const ctx = await boot(vault)
+
+    const result = await capture(ctx, 'category-explicit', 'Audit findings', 'Body of the audit note.', 'agent-1', vault, {
+      category: 'audit',
+      tags: ['audit', 'security'],
+    })
+    expect(result.isError).toBe(false)
+    const written = JSON.parse(resultText(result)) as { written: boolean; id: string; category?: string }
+    expect(written.written).toBe(true)
+    expect(written.id).toBe('shared/notes/audit/audit-findings.md')
+    expect(written.category).toBe('audit')
+
+    const read = await readNote(ctx, 'category-read', written.id, 'agent-1', vault)
+    expect(read.isError).toBe(false)
+    const { frontmatter } = JSON.parse(resultText(read)) as { frontmatter: Record<string, unknown> }
+    expect(frontmatter.category).toBe('audit')
+    expect(frontmatter.tags).toEqual(['audit', 'security'])
+  })
+
+  it('routes captures by configured tag selectors and leaves unmatched notes flat', async () => {
+    const vault = await vaultDir()
+    const ctx = await boot(vault, undefined, [], false, false, false, [
+      '    categories:',
+      '      audit: [Audit, Security]',
+      '      design: [design]',
+    ])
+
+    // Selector matching folds case, so tag `security` selects `audit`.
+    const routed = await capture(ctx, 'category-tag-routed', 'Threat model', 'Routed body.', 'agent-1', vault, {
+      tags: ['security'],
+    })
+    expect(routed.isError).toBe(false)
+    const routedOut = JSON.parse(resultText(routed)) as { id: string; category?: string }
+    expect(routedOut.id).toBe('shared/notes/audit/threat-model.md')
+    expect(routedOut.category).toBe('audit')
+
+    // No selector matches, so the historic flat layout still applies.
+    const flat = await capture(ctx, 'category-tag-flat', 'Misc note', 'Flat body.', 'agent-1', vault, {
+      tags: ['misc'],
+    })
+    expect(flat.isError).toBe(false)
+    const flatOut = JSON.parse(resultText(flat)) as { id: string; category?: string }
+    expect(flatOut.id).toBe('shared/notes/misc-note.md')
+    expect(flatOut).not.toHaveProperty('category')
+  })
+
+  it('lets an explicit id win over category routing', async () => {
+    const vault = await vaultDir()
+    const ctx = await boot(vault, undefined, [], false, false, false, [
+      '    categories:',
+      '      audit: [audit]',
+    ])
+
+    const result = await capture(ctx, 'category-id-wins', 'Explicit home', 'Body.', 'agent-1', vault, {
+      id: 'shared/notes/custom/placed.md',
+      category: 'audit',
+      tags: ['audit'],
+    })
+    expect(result.isError).toBe(false)
+    const out = JSON.parse(resultText(result)) as { id: string; category?: string }
+    expect(out.id).toBe('shared/notes/custom/placed.md')
+    expect(out).not.toHaveProperty('category')
+  })
+
+  it('does not stamp a category when a conflict redirects the capture to an existing flat note', async () => {
+    const vault = await vaultDir()
+    const ctx = await boot(vault, { request: async () => 'allowed-once' }, [], false, false, false, [
+      '    categories:',
+      '      audit: [audit]',
+    ])
+
+    const seed = await capture(ctx, 'category-redirect-seed', 'Shared title', 'Seed body.', 'agent-1', vault)
+    const seeded = JSON.parse(resultText(seed)) as { id: string }
+    expect(seeded.id).toBe('shared/notes/shared-title.md')
+
+    // The routed id is shared/notes/audit/shared-title.md, but the exact-title
+    // conflict redirects the write to the existing flat note. The note keeps
+    // its location, so neither frontmatter nor the response may claim a
+    // category the file does not live in.
+    const redirected = await capture(ctx, 'category-redirect', 'Shared title', 'Replacement body.', 'agent-1', vault, {
+      tags: ['audit'],
+      mode: 'overwrite',
+    })
+    expect(redirected.isError).toBe(false)
+    const out = JSON.parse(resultText(redirected)) as { id: string; category?: string }
+    expect(out.id).toBe('shared/notes/shared-title.md')
+    expect(out).not.toHaveProperty('category')
+
+    const read = await readNote(ctx, 'category-redirect-read', out.id, 'agent-1', vault)
+    const { frontmatter } = JSON.parse(resultText(read)) as { frontmatter: Record<string, unknown> }
+    expect(frontmatter).not.toHaveProperty('category')
+  })
+
+  it('rejects a category that escapes the notes directory without writing', async () => {
+    const vault = await vaultDir()
+    const ctx = await boot(vault)
+
+    const result = await capture(ctx, 'category-escape', 'Escaping', 'Body.', 'agent-1', vault, {
+      category: '../escape',
+    })
+    expect(result.isError).toBe(true)
+    if (!result.isError) throw new Error('expected category rejection')
+    expect(result.error.message).toContain('invalid category')
+    expect(await readdir(vault)).toEqual([])
+  })
+
+  it('fails load when a configured category is unsafe', async () => {
+    const vault = await vaultDir()
+    // The Loader records a failed apply instead of rethrowing, so the contract
+    // is that the curator tools never become callable with an unsafe category.
+    const ctx = await boot(vault, undefined, [], false, false, false, [
+      '    categories:',
+      '      "../escape": [audit]',
+    ])
+    expect(ctx.tools.schemas().some(schema => schema.name === 'memory_capture')).toBe(false)
+    expect(ctx.tools.schemas().some(schema => schema.name === 'memory_recall')).toBe(false)
   })
 
   it('withdraws its tools when the Loader fiber unloads', async () => {

@@ -196,6 +196,17 @@ The Bundle includes `memory-curator`, which exposes three high-level tools. They
 
 `memory_capture` defaults to `scope: shared`, which lands under `shared/notes/` and is committed by `memory-git`. Use `scope: private` when the note should stay inside the current agent namespace (`agents/<key>/`).
 
+To keep a large `shared/notes/` browsable, configure curator `categories` as `<category>` → `<tags that select it>` and a capture whose tags match the first entry lands in `shared/notes/<category>/<slug>.md`; unmatched captures stay flat, so enabling categories never moves an existing note. Pass `category` on one `memory_capture` call to file it explicitly, and use the read-only `wiki_index` tool to list the vault grouped by directory and tag:
+
+```yaml
+- id: memory-curator
+  config:
+    categories:
+      acceptance: [acceptance, rc31]
+      audit: [audit, security]
+      design: [design, rfc]
+```
+
 If a conflict is found and the deployment has no approval service (for example in CI), `memory_capture` fails closed by default. Set `conflictPolicy: skip` in the plugin config or on the individual call to let it silently skip instead.
 
 Use `agentKey` for a stable private namespace across sessions:
@@ -269,6 +280,7 @@ The `desktop` Profile is owned by the Electron app — the CLI refuses to boot, 
 | Write a private note `daily/x.md` | Lands under `<vault>/agents/<session id>/daily/x.md` with **no** Git commit |
 | Read the note and follow its `[[links]]` | `wiki_read` returns the linked notes in `linkedNotes` |
 | Search the vault / show the link graph | `wiki_search` returns a capped hit list plus `total` (every match, capped or not) and `truncated`; `wiki_graph` returns nodes and edges with separate `truncated`/`edgesTruncated` caps |
+| See how the vault is organized | `wiki_index` lists ids and titles grouped by directory and frontmatter tag, capped by `maxIndexNotes` and reported through `truncated` |
 
 `<vault>` defaults to `<session workspace>/.plugins/memory/`. Mount `skills/memory-vault` separately (`customSkillDirs`) or the model will not know the read-before-write and `baseVersion` conventions.
 

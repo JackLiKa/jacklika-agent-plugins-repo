@@ -66,6 +66,12 @@ export interface Config {
   /** Maximum number of search hits to return. */
   maxSearchResults?: number
   /**
+   * Maximum number of notes one `wiki_index` call lists. The call reports
+   * `truncated` when the vault holds more, so a caller can narrow the scope
+   * with `under` instead of trusting a silently capped list.
+   */
+  maxIndexNotes?: number
+  /**
    * Descend into dot-directories while indexing. `.git`, `.obsidian`, and
    * `node_modules` are always excluded. Enable this when `vaultRoot` points at
    * a directory whose notes live under a hidden path such as `.dsh/memory/`.
@@ -95,6 +101,7 @@ export const Config: z<Config> = z.object({
   extensions: z.array(z.string()).default(['.md']),
   maxLinkDepth: z.number().default(1),
   maxSearchResults: z.number().default(20),
+  maxIndexNotes: z.number().default(500),
   indexHiddenDirs: z.boolean().default(false),
   excludeDirs: z.array(z.string()).default(['archive']),
   indexCacheSize: z.number().default(0),
@@ -906,6 +913,7 @@ export function apply(ctx: Context, config: Config): void {
   const resolved = config as ResolvedConfig
   assertPositiveInteger('maxLinkDepth', resolved.maxLinkDepth)
   assertPositiveInteger('maxSearchResults', resolved.maxSearchResults)
+  assertPositiveInteger('maxIndexNotes', resolved.maxIndexNotes)
   if (!Number.isInteger(resolved.indexCacheSize) || resolved.indexCacheSize < 0) {
     throw new Error(`tool-memory-filesystem: indexCacheSize must be an integer >= 0, received ${resolved.indexCacheSize}`)
   }
@@ -1156,6 +1164,87 @@ export function apply(ctx: Context, config: Config): void {
       const capped = hits.slice(0, resultCap)
         .map(note => ({ id: note.id, title: note.title, score: note.score, backlinks: note.backlinks, expired: isExpired(index.get(note.id)?.frontmatter ?? {}) }))
       return { hits: capped, total: hits.length, truncated: capped.length < hits.length, fused, semantic }
+    },
+  })))
+
+  ctx.effect(() => ctx.tools.register(defineTool({
+    name: 'wiki_index',
+    description: 'Read-only grouped index of the vault: notes grouped by directory and, optionally, by frontmatter tag. Use it to see how the vault is organized before searching, instead of scanning every note. Archive directories stay excluded by default. Pass under to limit the index to one subtree. Returns { under, total, shown, truncated, directories, tags }: total counts matching notes before the cap, shown is how many are listed, directories is [{ dir, count, notes: [{ id, title }] }] sorted by dir, and tags is [{ tag, count, notes: [id] }] sorted by tag.',
+    parameters: {
+      under: {
+        type: 'string',
+        description: 'Optional vault-relative directory prefix that limits the index, for example "shared/notes/acceptance".',
+      },
+      maxNotes: {
+        type: 'integer',
+        description: 'Optional cap on listed notes; overrides the configured maxIndexNotes. Use a higher value only with a narrow under prefix.',
+      },
+      includeTags: {
+        type: 'boolean',
+        description: 'Include the tag grouping. Defaults to true.',
+      },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+    },
+    async execute(args, exec) {
+      const vaultRoot = vaultRootFor(exec)
+      const index = await buildIndexMaybeCached(vaultRoot, resolved.extensions, resolved.indexHiddenDirs, resolved.excludeDirs, resolved.indexCacheSize, skipLogger(ctx, vaultRoot))
+      let under: string | undefined
+      if (typeof args.under === 'string' && args.under.trim() !== '') {
+        under = args.under.trim().replace(/\/+$/, '')
+        if (under === '' || under.startsWith('/') || under.includes('\\') || isAbsolute(under)) {
+          throw new Error(`tool-memory-filesystem: invalid under ${JSON.stringify(args.under)}: under must be a vault-relative directory path`)
+        }
+        if (under.split('/').some(segment => segment === '..' || segment === '.')) {
+          throw new Error(`tool-memory-filesystem: invalid under ${JSON.stringify(args.under)}: under must not contain "." or ".." segments`)
+        }
+      }
+      const cap = typeof args.maxNotes === 'number' && Number.isInteger(args.maxNotes) && args.maxNotes >= 1
+        ? args.maxNotes
+        : resolved.maxIndexNotes
+      const ids = [...index.keys()]
+        .filter(id => under === undefined || id.startsWith(`${under}/`))
+        .sort(codeUnitCompare)
+      const listed = ids.slice(0, cap)
+      const directories = new Map<string, { id: string; title: string }[]>()
+      for (const id of listed) {
+        const note = index.get(id)
+        if (note === undefined) continue
+        const slash = id.lastIndexOf('/')
+        const dir = slash === -1 ? '' : id.slice(0, slash)
+        const bucket = directories.get(dir)
+        if (bucket === undefined) directories.set(dir, [{ id, title: note.title }])
+        else bucket.push({ id, title: note.title })
+      }
+      const result: Record<string, unknown> = {
+        under: under ?? null,
+        total: ids.length,
+        shown: listed.length,
+        truncated: listed.length < ids.length,
+        directories: [...directories.entries()]
+          .sort((a, b) => codeUnitCompare(a[0], b[0]))
+          .map(([dir, notes]) => ({ dir, count: notes.length, notes })),
+      }
+      if (args.includeTags !== false) {
+        const tags = new Map<string, string[]>()
+        for (const id of listed) {
+          const raw = index.get(id)?.frontmatter.tags
+          const values = Array.isArray(raw) ? raw.filter((tag): tag is string => typeof tag === 'string') : typeof raw === 'string' ? [raw] : []
+          for (const tag of values) {
+            const key = tag.trim()
+            if (key === '') continue
+            const bucket = tags.get(key)
+            if (bucket === undefined) tags.set(key, [id])
+            else bucket.push(id)
+          }
+        }
+        result.tags = [...tags.entries()]
+          .sort((a, b) => codeUnitCompare(a[0], b[0]))
+          .map(([tag, notes]) => ({ tag, count: notes.length, notes }))
+      }
+      return result as unknown as JsonValue
     },
   })))
 

@@ -196,6 +196,17 @@ Bundle 包含 `memory-curator`，提供三个高层工具。它们会自动注�
 
 `memory_capture` 默认 `scope: shared`，笔记落在 `shared/notes/` 下，由 `memory-git` 自动提交。若使用 `scope: private`，笔记会进入当前 agent 命名空间（`agents/<key>/`），不被其他 session 共享。
 
+要让规模变大的 `shared/notes/` 保持可浏览，可配置 curator 的 `categories`（`<分类>` → `<选择标签>`）：捕获的标签命中第一个分类时，笔记落在 `shared/notes/<category>/<slug>.md`；未命中的捕获保持平铺，因此启用分类不会移动既有笔记。单次调用可显式传 `category`，也可用只读的 `wiki_index` 工具按目录与标签列出 Vault 分组：
+
+```yaml
+- id: memory-curator
+  config:
+    categories:
+      acceptance: [acceptance, rc31]
+      audit: [audit, security]
+      design: [design, rfc]
+```
+
 当发现冲突但部署环境没有 approval 服务（如 CI）时，`memory_capture` 默认失败关闭，不会静默覆盖。可以在插件配置或单次调用中设置 `conflictPolicy: skip`，让它在冲突时静默跳过。
 
 使用 `agentKey` 获得跨 session 稳定的私有命名空间：
@@ -269,6 +280,7 @@ Bundle 默认禁用 vector。只有显式提供 HTTP(S) endpoint 与 model 后�
 | 写一条私有笔记 `daily/x.md` | 落到 `<vault>/agents/<session id>/daily/x.md`，且**没有** Git 提交 |
 | 读取笔记并跟随 `[[链接]]` | `wiki_read` 在 `linkedNotes` 中返回被链接的笔记 |
 | 搜索 vault / 展示链接图 | `wiki_search` 返回被上限截断的命中列表外加 `total`（无论是否截断都是全部命中数）与 `truncated`；`wiki_graph` 返回节点与边，节点/边上限分别由 `truncated`/`edgesTruncated` 标记 |
+| 查看 vault 的组织方式 | `wiki_index` 按目录与 frontmatter 标签列出 id 与标题，受 `maxIndexNotes` 限制并通过 `truncated` 报告截断 |
 
 `<vault>` 默认为 `<session workspace>/.plugins/memory/`。请单独挂载 `skills/memory-vault`（`customSkillDirs`），否则模型不会知道"先读后写"与 `baseVersion` 的约定。
 

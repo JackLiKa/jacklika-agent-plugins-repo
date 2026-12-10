@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-tool-memory-filesystem` 让 agent 可以读取、搜索和追加本地 Markdown 仓库中的笔记。笔记是普通的 `.md` 文件，可包含 YAML frontmatter 和 Obsidian 风格 `[[link]]` 链接。部署时以 Cordis 插件形式挂载即可；默认情况下每个会话使用自己工作区下的 `<session cwd>/.dsh/memory/` 作为仓库，因此每个项目拥有独立的记忆库。需要共享仓库时可显式配置 `vaultRoot`。模型会看到 `memory_runtime_info`、`wiki_read`、`wiki_search` 和 `wiki_write` 工具。MVP 不需要向量数据库，只使用文件名和关键词搜索，并通过链接跟随保证上下文完整。
+`dsh-tool-memory-filesystem` 让 agent 可以读取、搜索和追加本地 Markdown 仓库中的笔记。笔记是普通的 `.md` 文件，可包含 YAML frontmatter 和 Obsidian 风格 `[[link]]` 链接。部署时以 Cordis 插件形式挂载即可；默认情况下每个会话使用自己工作区下的 `<session cwd>/.dsh/memory/` 作为仓库，因此每个项目拥有独立的记忆库。需要共享仓库时可显式配置 `vaultRoot`。模型会看到 `memory_runtime_info`、`wiki_read`、`wiki_search`、`wiki_index` 和 `wiki_write` 工具。MVP 不需要向量数据库，只使用文件名和关键词搜索，并通过链接跟随保证上下文完整。
 
 ## 目录
 
@@ -48,6 +48,7 @@ kind: "package-reference"
 | `extensions` | `string[]` | `['.md']` | 视为笔记的文件扩展名。至少需列出一个扩展名；空列表会导致插件加载失败。 |
 | `maxLinkDepth` | `number` | `1` | `wiki_read` 解析 `[[link]]` 的最大深度。 |
 | `maxSearchResults` | `number` | `20` | `wiki_search` 返回的最大结果数。 |
+| `maxIndexNotes` | `number` | `500` | 单次 `wiki_index` 最多列出的笔记数。仓库笔记更多时调用会返回 `truncated`，调用方应用 `under` 收窄范围，而不是相信一个被静默截断的列表。 |
 | `indexHiddenDirs` | `boolean` | `false` | 是否索引以 `.` 开头的目录（`.git` 与 `node_modules` 始终排除）。当 `vaultRoot` 指向工作区根时开启，以纳入 `.dsh/memory/` 中的笔记。 |
 | `excludeDirs` | `string[]` | `['archive']` | 从搜索索引中排除的目录名（任意层级）。`archive` 目录用于存放已遗忘笔记并默认排除；图谱索引需单独配置 graph 插件；显式调用 `wiki_read` 仍可读取归档笔记。 |
 | `indexCacheSize` | `number` | `0` | 跨调用缓存 `wiki_search` 索引的最大仓库数；`0` 关闭缓存（历史行为：每次调用全量重建）。仅当每条笔记的 `(path, mtime, size)` 签名与缓存一致时才复用，任何外部修改或 `touch` 都会触发重建。 |
@@ -59,6 +60,7 @@ kind: "package-reference"
 - `memory_runtime_info(expectedCwd?, expectedVaultRoot?, expectedModuleRoot?, expectedProfile?)` — 返回只读身份信封，包含已加载 filesystem 组件、配置的 Bundle、Profile 提示、调用会话工作区、解析后的 Vault、Vault/Git 是否存在及稳定指纹。验收流程必须提供 cwd 与 Vault 的绝对路径期望，并在创建夹具前要求 `preflight.safeToWrite:true`。可选的 `expectedModuleRoot` 通过词法与 realpath 包含检查证明包来源；模块位于该根之外时失败关闭。Profile 值仍是非权威环境提示：不可用时进入 `warnings`，不会阻断已证明的 cwd/Vault/模块身份；存在且相互矛盾时才进入 `mismatches`。它不能证明冻结安装或供应链策略已通过。
 - `wiki_read(id)` — 按仓库相对路径读取笔记，返回 frontmatter、正文、链接、已解析的链接笔记、内容指纹 `version`、`+08:00` 格式的文件 `mtime`，以及 `modifiedExternally` 标志（文件自本插件上次观察以来在磁盘上被改动时为 `true`，例如 Obsidian 编辑）。插件按绝对路径维护一个 256 条上限的 LRU mtime 表；自身的 `wiki_write` 与 `wiki_restore` 会刷新记录，因此这两类插件写入不会误报。失败会以结构化错误返回，错误信息只含仓库相对 id（如 `cannot read note "x.md": no such note`），绝不嵌入宿主绝对路径；因此在仓库首次写入之前（仓库根目录尚不存在时）发起的读取，与已存在仓库中读取缺失文件一样返回 `no such note`。
 - `wiki_search(query, exactTitle?, maxResults?)` — 按标题、id、正文关键词搜索；查询词采用 OR 匹配，并按字段加权的 BM25 式评分排序（标题/id 命中权重最高，稀有词权重更高），另有整段短语加分与被强命中笔记链接的图增强；挂载 `wiki_semantic_search` 时两路排序经 RRF 融合。返回 `{ hits, total, truncated, fused, semantic }` 分页结构：每条命中含笔记 id、标题、分数、反向链接与 `expired` 标志；`total` 是截断前的全部命中数；`truncated` 为 `true` 表示结果被上限截断；`fused` 表示是否成功融合语义排序；`semantic` 为 `'ok'`、`'unavailable'` 或 `'error'`。传入 `exactTitle` 时仍需 `query`，但会在截断之前对全 Vault 的标题做 NFC、大小写和分隔符折叠后的精确匹配，跳过相关度/语义排序，并继续返回 `total` 与 `truncated`；此模式用于精确标题冲突检查，不用于宽泛召回。`maxResults` 可覆盖本调用时的配置上限。无法读取的条目（扫描途中被删除、权限不足）会被跳过并记入日志，而不是让整次调用失败。
+- `wiki_index(under?, maxNotes?, includeTags?)` — 只读的分组索引。返回 `{ under, total, shown, truncated, directories, tags }`：`total` 是截断前的匹配笔记数，`shown` 是实际列出的数量，`directories` 按目录分组 `{ id, title }` 条目（`[{ dir, count, notes }]`，按目录排序，仓库根为 `''`），`tags` 按 frontmatter 标签分组笔记 id（`[{ tag, count, notes }]`，按标签排序，`includeTags: false` 时省略）。`under` 把索引限制在一个仓库相对目录前缀内；越界相对路径、`.`/`..` 段或绝对路径会被拒绝。`maxNotes` 可覆盖本调用时的 `maxIndexNotes`。归档目录仍由 `excludeDirs` 排除，无法读取的笔记会像 `wiki_search` 一样跳过并记录日志。用它查看仓库的组织方式，而不必逐篇读取。
 - `wiki_write(id, content, mode?, baseVersion?, requireExisting?)` — 创建或追加笔记。追加模式保留 frontmatter 并添加时间戳标题；落在同一秒内的多次追加会共用一个 `## <time>` 小节而不会重复标题。覆盖模式会合并 frontmatter：新内容未提供的字段从既有笔记继承（因此 `created`、`tags` 等元数据在 `memory_correct` 式替换后仍然保留），调用方提供的键优先，且覆盖既有笔记时会盖上 `updated` 时间戳——对新笔记的覆盖仍保持“作者自有”语义，不会新增生命周期字段。两种写入模式都会把 `created`/`updated` frontmatter 值归一化为 `+08:00` 秒级精度（不可解析的值原样保留）。把 `wiki_read` 返回的 `version` 作为 `baseVersion` 传入时，若笔记在读取后被其他写入方改动，写入会显式失败。设置 `requireExisting: true` 表示只更新、不新建：笔记必须已存在，缺失时写入直接失败而不会创建（也不会留下空父目录），调用方若写错了 id 会收到错误而不是多出一篇笔记。返回值为 `{ id, mode, bytes, version }`，其中 `version` 就是刚发布内容的指纹——可直接作为下一次写入的 `baseVersion`，无需再 `wiki_read` 一次即可串联乐观并发校验。通过仓库内 symlink 写入会更新链接指向的笔记并保留链接本身（损坏的链接会被拒绝）；原子替换会把笔记原有的权限位带到新文件。
 - `wiki_history(id, limit?)` — 返回单条笔记的 git 提交历史 `{ commits: [{ hash, date, message, author }] }`，最新提交在前。要求 Vault 内存在 git 仓库；返回的 hash 可传给 `wiki_restore`。
 - `wiki_restore(id, hash, baseVersion)` — 将笔记前滚到某个历史 git 提交的内容，而不重写历史。必须传入 `wiki_read` 的当前 `version` 作为 `baseVersion`；过期版本会失败关闭。当 `memory-git` 配置为处理 `wiki_restore`（如 Bundle 中的配置）时，恢复会产生新提交；未配置该包装层时只写工作树，返回值不宣称 `committed`。
@@ -83,7 +85,7 @@ kind: "package-reference"
 
 #### 模型看到的内容
 
-模型看到的是生成的 `memory_runtime_info`、`wiki_read`、`wiki_search` 和 `wiki_write` schema。工具描述会告知模型：笔记是带 YAML frontmatter 和 Obsidian 风格 `[[link]]` 链接的 Markdown 文件，`wiki_read` 会按配置深度跟随链接。
+模型看到的是生成的 `memory_runtime_info`、`wiki_read`、`wiki_search`、`wiki_index` 和 `wiki_write` schema。工具描述会告知模型：笔记是带 YAML frontmatter 和 Obsidian 风格 `[[link]]` 链接的 Markdown 文件，`wiki_read` 会按配置深度跟随链接。
 
 ##### `wiki_read` 的完整描述
 
@@ -97,6 +99,12 @@ Read one Markdown note from the wiki vault, optionally following Obsidian-style 
 Search the wiki vault by note title or body keyword. Terms are OR-matched; results are ranked by field-weighted relevance (title/id hits outrank body hits, rare terms weigh more, notes linked from strong hits get a boost, and results may be fused with semantic search when available). Returns { hits, total, truncated }: each hit carries the note id, title, score, and backlinks, total counts every match before the result cap, and truncated is true when that cap cut the list. Use this before asking the user which note to read.
 ```
 
+##### `wiki_index` 的完整描述
+
+```markdown
+Read-only grouped index of the vault: notes grouped by directory and, optionally, by frontmatter tag. Use it to see how the vault is organized before searching, instead of scanning every note. Archive directories stay excluded by default. Pass under to limit the index to one subtree. Returns { under, total, shown, truncated, directories, tags }: total counts matching notes before the cap, shown is how many are listed, directories is [{ dir, count, notes: [{ id, title }] }] sorted by dir, and tags is [{ tag, count, notes: [id] }] sorted by tag.
+```
+
 ##### `wiki_write` 的完整描述
 
 ```markdown
@@ -105,7 +113,7 @@ Create a new note or append to an existing note in the wiki vault. The path is r
 
 #### Token 影响
 
-`wiki_read` 返回请求笔记的完整正文，以及 `maxLinkDepth` 范围内所有可达链接笔记的正文。长笔记或密集链接图可能显著增加下次请求的 token 数。`wiki_search` 只返回有限的结果元数据；其 `total` 会告知被上限截断而未返回的命中数量。
+`wiki_read` 返回请求笔记的完整正文，以及 `maxLinkDepth` 范围内所有可达链接笔记的正文。长笔记或密集链接图可能显著增加下次请求的 token 数。`wiki_search` 只返回有限的结果元数据；其 `total` 会告知被上限截断而未返回的命中数量。`wiki_index` 只返回按目录与标签分组的 id 和标题，并受 `maxIndexNotes` 限制，因此在大型仓库中也保持有界。
 
 #### KV Cache 影响
 

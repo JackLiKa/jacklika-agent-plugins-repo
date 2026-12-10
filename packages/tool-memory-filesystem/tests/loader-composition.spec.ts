@@ -134,6 +134,7 @@ describe('tool-memory-filesystem real Loader composition through cordis.yml', ()
     expect(names).toContain('memory_runtime_info')
     expect(names).toContain('wiki_read')
     expect(names).toContain('wiki_search')
+    expect(names).toContain('wiki_index')
     expect(names).toContain('wiki_write')
   })
 
@@ -275,6 +276,100 @@ describe('tool-memory-filesystem real Loader composition through cordis.yml', ()
         mismatches: ['host profile contradicts expectedProfile'],
       },
     })
+  })
+
+  it('indexes notes by directory and tag while excluding the archive', async () => {
+    const vault = await mkdtemp(join(tmpdir(), 'dsh-memory-index-'))
+    vaults.push(vault)
+    await mkdir(join(vault, 'shared', 'notes', 'audit'), { recursive: true })
+    await mkdir(join(vault, 'shared', 'notes', 'design'), { recursive: true })
+    await mkdir(join(vault, 'archive', 'shared', 'notes'), { recursive: true })
+    await writeFile(join(vault, 'shared', 'notes', 'audit', 'a.md'), '---\ntitle: Audit A\ntags: [audit, security]\n---\n\n# Audit A\n')
+    await writeFile(join(vault, 'shared', 'notes', 'audit', 'b.md'), '---\ntitle: Audit B\ntags: [audit]\n---\n\n# Audit B\n')
+    await writeFile(join(vault, 'shared', 'notes', 'design', 'd.md'), '---\ntitle: Design D\ntags: [design]\n---\n\n# Design D\n')
+    await writeFile(join(vault, 'shared', 'notes', 'flat.md'), '---\ntitle: Flat\ntags: audit\n---\n\n# Flat\n')
+    await writeFile(join(vault, 'archive', 'shared', 'notes', 'gone.md'), '# Gone\n')
+
+    const ctx = await boot(vault)
+    const result = await ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: ToolCallId('index-vault'),
+      name: 'wiki_index',
+      arguments: {},
+    })
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected wiki_index success')
+    const index = JSON.parse(resultText(result)) as {
+      under: string | null
+      total: number
+      shown: number
+      truncated: boolean
+      directories: { dir: string; count: number; notes: { id: string; title: string }[] }[]
+      tags: { tag: string; count: number; notes: string[] }[]
+    }
+    expect(index.under).toBeNull()
+    expect(index.total).toBe(4)
+    expect(index.shown).toBe(4)
+    expect(index.truncated).toBe(false)
+    expect(index.directories.map(group => group.dir)).toEqual([
+      'shared/notes',
+      'shared/notes/audit',
+      'shared/notes/design',
+    ])
+    expect(index.directories[1].notes.map(note => note.id)).toEqual([
+      'shared/notes/audit/a.md',
+      'shared/notes/audit/b.md',
+    ])
+    // A single-string `tags` field counts as one tag, not a broken list.
+    expect(index.tags.find(tag => tag.tag === 'audit')?.notes).toEqual([
+      'shared/notes/audit/a.md',
+      'shared/notes/audit/b.md',
+      'shared/notes/flat.md',
+    ])
+    expect(JSON.stringify(index)).not.toContain('gone.md')
+  })
+
+  it('scopes wiki_index with under and reports truncation', async () => {
+    const vault = await mkdtemp(join(tmpdir(), 'dsh-memory-index-scoped-'))
+    vaults.push(vault)
+    await mkdir(join(vault, 'shared', 'notes', 'audit'), { recursive: true })
+    await writeFile(join(vault, 'shared', 'notes', 'audit', 'a.md'), '# Audit A\n')
+    await writeFile(join(vault, 'shared', 'notes', 'audit', 'b.md'), '# Audit B\n')
+    await writeFile(join(vault, 'shared', 'notes', 'flat.md'), '# Flat\n')
+
+    const ctx = await boot(vault)
+    const execute = (arguments_: Record<string, unknown>, callId: string) => ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: ToolCallId(callId),
+      name: 'wiki_index',
+      arguments: arguments_,
+    })
+
+    const scoped = await execute({ under: 'shared/notes/audit' }, 'index-scoped')
+    expect(scoped.isError).toBe(false)
+    if (scoped.isError) throw new Error('expected wiki_index success')
+    const scopedIndex = JSON.parse(resultText(scoped)) as { under: string; total: number; directories: { dir: string }[] }
+    expect(scopedIndex.under).toBe('shared/notes/audit')
+    expect(scopedIndex.total).toBe(2)
+    expect(scopedIndex.directories.map(group => group.dir)).toEqual(['shared/notes/audit'])
+
+    const capped = await execute({ maxNotes: 1 }, 'index-capped')
+    expect(capped.isError).toBe(false)
+    if (capped.isError) throw new Error('expected wiki_index success')
+    expect(JSON.parse(resultText(capped))).toMatchObject({ total: 3, shown: 1, truncated: true })
+
+    const noTags = await execute({ includeTags: false }, 'index-no-tags')
+    expect(noTags.isError).toBe(false)
+    if (noTags.isError) throw new Error('expected wiki_index success')
+    expect(JSON.parse(resultText(noTags))).not.toHaveProperty('tags')
+
+    for (const [under, callId] of [['../escape', 'index-escape'], ['shared/notes/../etc', 'index-dotdot'], ['/abs', 'index-absolute'], ['/', 'index-root-slash']] as const) {
+      const rejected = await execute({ under }, callId)
+      expect(rejected.isError).toBe(true)
+      if (!rejected.isError) throw new Error('expected wiki_index under rejection')
+      expect(rejected.error.message).toContain('invalid under')
+      expect(rejected.error.message).not.toContain(vault)
+    }
   })
 
   it('withdraws registered tools when the Loader entry unloads', async () => {

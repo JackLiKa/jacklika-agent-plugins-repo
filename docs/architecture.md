@@ -18,6 +18,7 @@ Vault          <workspace>/.plugins/memory/     — Obsidian-compatible Markdown
 - Default location: `<session cwd>/.plugins/memory/` — per-workspace, lives next to the code.
 - Notes are plain Markdown with optional `---` YAML frontmatter and `[[wiki links]]`.
 - `agents/<key>/` holds per-agent namespaces (writes are rewritten there by `memory-scope`); `shared/` is the curated public zone.
+- Curator `categories` route shared captures into `shared/notes/<category>/` by tag, and `wiki_index` reports the resulting directory and tag grouping without writing anything.
 
 All human-facing timestamps stored in the vault use **Asia/Shanghai (`+08:00`)** time, including note `created` frontmatter and append-section headings. This keeps the local audit log readable for the project maintainer and avoids mixing UTC `Z` with local wall-clock dates.
 
