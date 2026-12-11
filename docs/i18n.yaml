@@ -8,8 +8,8 @@ adding-plugins.md: d922fc2d1bd8fd74cdd4b929a495ca5b9edf7602
 adding-plugins.zh.md: 6330ca8d86a6b7beb0e991c1125be0488e135f9c
 architecture.md: 17e80da3fa0aa0f5b07aa747fe2cd855e08c9fb3
 architecture.zh.md: c6c4ac4795fc2f86946b96cfe6d300d2a6fb5b6a
-compatibility.md: 308d84f1300ac1ed3c082ae1d6b1a6bc952f78d1
-compatibility.zh.md: a4e22121d5335487e7a313289cb4d63a826d8109
+compatibility.md: 40286f415e97eafc2d7aa5c58636c55d3dd92893
+compatibility.zh.md: 80a85e18ae804dfa33d9cc66274d33d645625d32
 mcp-server.md: 1a15de7cc7259e0d3da1d51f0ab8b75faac51c67
 mcp-server.zh.md: 6c73d5639c2274b68662a65ea2a7f6c9af55b74c
 security.md: 24bb19bd0c9625dc12f1a697859a06ab7f1011b0

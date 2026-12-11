@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import type { ToolExecutionInput } from '@deepseek-ai/dsh-tools'
+import type { ToolExecutionInput, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { formatBeijingTime } from '@jacklika/dsh-memory-time'
 import z from '@deepseek-ai/schemastery'
 
@@ -255,6 +255,46 @@ type AgentRef = NonNullable<ToolExecutionInput['agent']>
  * @param scope - the viewing agent; omitted = the global view.
  * @returns the registered tool definition, or `undefined`.
  */
+/**
+ * Dispatch the auto-capture write on the loaded Harness line. Harness 0.2.2
+ * replaced the single-call `execute({ callId, name, arguments })` contract with
+ * a batch input (`{ calls }`), while 0.2.0 and earlier only accept the single
+ * call. The batch service is detected by `setExecutor`, which the batch API
+ * introduced.
+ */
+async function dispatchAutoCapture(
+  ctx: Context,
+  name: string,
+  args: Record<string, unknown>,
+  agent: unknown,
+): Promise<ToolExecutionResult> {
+  const tools = ctx.tools as unknown as {
+    execute: (input: unknown) => Promise<unknown>
+    setExecutor?: unknown
+  }
+  const callId = ToolCallId(`auto-capture-${randomUUID()}`)
+  // The turn is already closed and the registry's timeout policy bounds this
+  // call, so an unaborted caller signal is the honest contract.
+  const signal = new AbortController().signal
+  if (typeof tools.setExecutor === 'function') {
+    const batch = await tools.execute({
+      calls: [{ type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) }],
+      signal,
+      ...(agent !== undefined ? { agent } : {}),
+    }) as { results: { callId: ToolCallId; result: ToolExecutionResult }[] }
+    const settled = batch.results.find(entry => entry.callId === callId) ?? batch.results[0]
+    if (settled === undefined) throw new Error(`memory-anchor: nested ${name} returned no result`)
+    return settled.result
+  }
+  return await tools.execute({
+    callId,
+    name,
+    arguments: args,
+    ...(agent !== undefined ? { agent } : {}),
+    signal,
+  }) as ToolExecutionResult
+}
+
 function vaultWriteTool(ctx: Context, scope?: AgentRef): { name: string } | undefined {
   return ctx.tools.get('wiki_write', scope)
 }
@@ -347,19 +387,11 @@ async function captureTurn(
     activity.lastAssistant === '' ? '' : `- Last assistant: "${activity.lastAssistant}"`,
   ].filter(line => line !== '')
   try {
-    const result = await ctx.tools.execute({
-      callId: ToolCallId(randomUUID()),
-      name: write.name,
-      arguments: {
-        id: noteId,
-        mode: 'append',
-        content: lines.join('\n'),
-      },
-      agent,
-      // The turn is already closed and the registry's timeout policy bounds
-      // this call, so an unaborted caller signal is the honest contract.
-      signal: new AbortController().signal,
-    })
+    const result = await dispatchAutoCapture(ctx, write.name, {
+      id: noteId,
+      mode: 'append',
+      content: lines.join('\n'),
+    }, agent)
     if (!result.isError) {
       ctx.logger?.debug(`memory-anchor: auto-captured turn ${activity.turn} to ${noteId}`)
       return

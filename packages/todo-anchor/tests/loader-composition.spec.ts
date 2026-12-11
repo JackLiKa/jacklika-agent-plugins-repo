@@ -9,6 +9,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt, { renderContextSnapshot } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import * as ToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as TodoAnchor from '@jacklika/dsh-todo-anchor'
 
 /**
@@ -70,6 +71,7 @@ async function boot(anchorConfig = ''): Promise<Context> {
   await writeFile(configPath, [
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@deepseek-ai/dsh-tools'",
+    "- name: '@deepseek-ai/dsh-tool-executor-native'",
     "- name: '@jacklika/dsh-todo-anchor'",
     anchorConfig,
     '',
@@ -83,6 +85,7 @@ async function boot(anchorConfig = ''): Promise<Context> {
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
+    ['@deepseek-ai/dsh-tool-executor-native', ToolExecutor],
     ['@jacklika/dsh-todo-anchor', TodoAnchor],
   ])
   ctx.loader.internal = {

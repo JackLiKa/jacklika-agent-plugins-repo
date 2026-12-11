@@ -11,6 +11,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as ToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as MemoryGit from '@jacklika/dsh-memory-git'
 import * as ToolMemoryFilesystem from '@jacklika/dsh-tool-memory-filesystem'
 
@@ -48,6 +49,7 @@ async function boot(vaultRoot: string, extraConfig: string[] = []): Promise<Cont
   await writeFile(configPath, [
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@deepseek-ai/dsh-tools'",
+    "- name: '@deepseek-ai/dsh-tool-executor-native'",
     "- name: '@jacklika/dsh-memory-git'",
     '  config:',
     `    vaultRoot: ${vaultRoot}`,
@@ -66,6 +68,7 @@ async function boot(vaultRoot: string, extraConfig: string[] = []): Promise<Cont
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
+    ['@deepseek-ai/dsh-tool-executor-native', ToolExecutor],
     ['@jacklika/dsh-memory-git', MemoryGit],
     ['@jacklika/dsh-tool-memory-filesystem', ToolMemoryFilesystem],
   ])

@@ -9,6 +9,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as ToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as ToolMemoryGraph from '@jacklika/dsh-tool-memory-graph'
 
 let root: string | undefined
@@ -38,6 +39,7 @@ async function boot(vaultRoot: string, extraConfig: string[] = []): Promise<Cont
   await writeFile(configPath, [
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@deepseek-ai/dsh-tools'",
+    "- name: '@deepseek-ai/dsh-tool-executor-native'",
     "- name: '@jacklika/dsh-tool-memory-graph'",
     '  config:',
     `    vaultRoot: ${vaultRoot}`,
@@ -53,6 +55,7 @@ async function boot(vaultRoot: string, extraConfig: string[] = []): Promise<Cont
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
+    ['@deepseek-ai/dsh-tool-executor-native', ToolExecutor],
     ['@jacklika/dsh-tool-memory-graph', ToolMemoryGraph],
   ])
   ctx.loader.internal = {
@@ -523,6 +526,7 @@ describe('tool-memory-graph real Loader composition through cordis.yml', () => {
     try {
       await fresh.plugin(SystemPrompt)
       await fresh.plugin(ToolRuntime)
+      await fresh.plugin(ToolExecutor)
       await fresh.plugin(ToolMemoryGraph, { vaultRoot: vault })
       const second = await fresh.tools.execute({
         signal: new AbortController().signal, callId: ToolCallId('fresh-page-second'),

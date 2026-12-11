@@ -9,6 +9,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import * as ToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as ToolMemory from '@jacklika/dsh-tool-memory-filesystem'
 
 let root: string | undefined
@@ -49,6 +50,7 @@ async function boot(vaultRoot?: string, indexHiddenDirs = false, maxSearchResult
   const configLines = [
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@deepseek-ai/dsh-tools'",
+    "- name: '@deepseek-ai/dsh-tool-executor-native'",
     "- name: '@jacklika/dsh-tool-memory-filesystem'",
     ...vaultRoot !== undefined || indexHiddenDirs || maxSearchResults !== undefined || extraConfig.length > 0
       ? [
@@ -71,6 +73,7 @@ async function boot(vaultRoot?: string, indexHiddenDirs = false, maxSearchResult
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
+    ['@deepseek-ai/dsh-tool-executor-native', ToolExecutor],
     ['@jacklika/dsh-tool-memory-filesystem', ToolMemory],
   ])
   ctx.loader.internal = {

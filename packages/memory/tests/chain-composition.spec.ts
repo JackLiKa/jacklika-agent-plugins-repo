@@ -40,6 +40,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as ToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as MemoryCurator from '@jacklika/dsh-memory-curator'
 import * as MemoryGit from '@jacklika/dsh-memory-git'
 import * as MemoryQueue from '@jacklika/dsh-memory-queue'
@@ -118,6 +119,7 @@ async function boot(queueTiming = false, acceptance?: { mode: string; cwd: strin
   const entryList = [
     { name: '@deepseek-ai/dsh-system-prompt' },
     { name: '@deepseek-ai/dsh-tools' },
+    { name: '@deepseek-ai/dsh-tool-executor-native' },
     ...rows,
   ]
   await writeFile(configPath, yaml.dump(entryList))
@@ -130,6 +132,7 @@ async function boot(queueTiming = false, acceptance?: { mode: string; cwd: strin
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
+    ['@deepseek-ai/dsh-tool-executor-native', ToolExecutor],
     ['@jacklika/dsh-memory-scope', MemoryScope],
     ['@jacklika/dsh-memory-queue', MemoryQueue],
     ['@jacklika/dsh-memory-git', MemoryGit],

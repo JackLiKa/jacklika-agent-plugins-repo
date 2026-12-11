@@ -9,6 +9,7 @@
  * @module @jacklika/dsh-memory-scope
  */
 
+import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -144,6 +145,49 @@ function invalidIdResult(message: string): ToolExecutionResult {
  * @param ctx - registrant context carrying the tool registry events.
  * @param config - deployment's explicit scope configuration.
  */
+/**
+ * Re-dispatch one rewritten call on the loaded Harness line. Harness 0.2.2
+ * replaced the single-call `execute({ callId, name, arguments })` contract with
+ * a batch input (`{ calls }`), while 0.2.0 and earlier only accept the single
+ * call. The batch service is detected by `setExecutor`, which the batch API
+ * introduced.
+ */
+async function dispatchScopedCall(
+  ctx: Context,
+  exec: ToolDispatchExecution,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<ToolExecutionResult> {
+  const tools = ctx.tools as unknown as {
+    execute: (input: unknown) => Promise<unknown>
+    setExecutor?: unknown
+  }
+  const callId = ToolCallId(`${exec.callId}:scoped-${randomUUID()}`)
+  const agent = exec.agent !== undefined ? { agent: exec.agent } : {}
+  const toolSet = exec.toolSet !== undefined ? { toolSet: exec.toolSet } : {}
+  if (typeof tools.setExecutor === 'function') {
+    const batch = await tools.execute({
+      calls: [{ type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) }],
+      signal: exec.signal,
+      ...agent,
+      ...toolSet,
+    }) as { results: { callId: ToolCallId; result: ToolExecutionResult }[] }
+    const settled = batch.results.find(entry => entry.callId === callId) ?? batch.results[0]
+    if (settled === undefined) throw new Error(`memory-scope: nested ${name} returned no result`)
+    return settled.result
+  }
+  return await tools.execute({
+    callId,
+    rootCallId: exec.rootCallId,
+    name,
+    arguments: args,
+    parent: exec.token,
+    signal: exec.signal,
+    ...agent,
+    ...toolSet,
+  }) as ToolExecutionResult
+}
+
 export function apply(ctx: Context, config: Config): void {
   const resolved = config as ResolvedConfig
   const tools = ctx.get('tools') as { execute?: unknown } | undefined
@@ -235,14 +279,6 @@ export function apply(ctx: Context, config: Config): void {
     const scopedId = `${ownPrefix}${id}`
     ctx.logger?.debug(`memory-scope: rewrite ${id} -> ${scopedId}`)
     const scopedArgs = { ...(args as Record<string, unknown>), [resolved.idArgument]: scopedId }
-    return ctx.tools.execute({
-      callId: ToolCallId(`${exec.callId}:scoped`),
-      rootCallId: exec.rootCallId,
-      name: exec.name,
-      arguments: scopedArgs,
-      parent: exec.token,
-      signal: exec.signal,
-      ...(exec.agent !== undefined ? { agent: exec.agent } : {}),
-    })
+    return dispatchScopedCall(ctx, exec, exec.name, scopedArgs)
   })
 }

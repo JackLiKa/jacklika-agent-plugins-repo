@@ -16,16 +16,16 @@ const packageRoot = join(root, 'packages')
  * the window only after the full compatibility matrix passes on it, and the
  * range keeps the next release line refused before code loads.
  *
- * The window is spelled as two branches because the string serves two
- * consumers with different semver semantics. The Harness runtime validates it
- * with `includePrerelease: true`, under which the first branch alone covers
- * every 0.1.x/0.2.x prerelease. npm and pnpm resolve peers under default
- * semantics, where a prerelease can only match when some comparator carries a
- * prerelease at the same major.minor.patch — so the second branch exists
- * solely for package-manager resolution and must gain a sibling with the same
- * tuple whenever the verified line moves (e.g. `>=0.2.1-rc.1 <0.3.0-0`).
+ * The window is spelled as one branch per verified prerelease line because the
+ * string serves two consumers with different semver semantics. The Harness
+ * runtime validates it with `includePrerelease: true`, under which the first
+ * branch alone covers every 0.1.x/0.2.x prerelease. npm and pnpm resolve peers
+ * under default semantics, where a prerelease can only match when some
+ * comparator carries a prerelease at the same major.minor.patch — so each
+ * verified line gets its own branch and a new sibling must be added whenever
+ * the verified line moves.
  */
-const HARNESS_PEER_WINDOW = '>=0.1.7-rc.1 <0.3.0-0 || >=0.2.0-rc.1 <0.3.0-0'
+const HARNESS_PEER_WINDOW = '>=0.1.7-rc.1 <0.3.0-0 || >=0.2.0-rc.1 <0.3.0-0 || >=0.2.2-rc.1 <0.3.0-0'
 
 /**
  * Reduce a declared or remote Git URL to `host/owner/repo` so the spellings npm
@@ -163,9 +163,12 @@ describe('published package manifests', () => {
     // major.minor.patch. Passing the runtime gate is therefore not proof the
     // package can be installed — a single-branch window silently excluded the
     // entire 0.2.x line and npm ERESOLVEd against dsh-llm@0.2.0-rc.2.
-    for (const version of ['0.1.7-rc.2', '0.2.0-rc.2']) {
+    for (const version of ['0.1.7-rc.2', '0.2.0-rc.2', '0.2.2-rc.5']) {
       expect(satisfies(version, HARNESS_PEER_WINDOW)).toBe(true)
     }
+    // A verified line that has no sibling branch is admitted by the runtime gate
+    // but not by package managers; 0.2.1 was never a verified line.
+    expect(satisfies('0.2.1-rc.1', HARNESS_PEER_WINDOW)).toBe(false)
     for (const version of ['0.3.0-rc.1', '0.3.0']) {
       expect(satisfies(version, HARNESS_PEER_WINDOW)).toBe(false)
     }

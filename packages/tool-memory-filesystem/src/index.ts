@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { defineTool, type ToolExecutionResult, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { formatBeijingTime } from '@jacklika/dsh-memory-time'
 import yaml from 'js-yaml'
@@ -893,6 +894,47 @@ function assertPositiveInteger(name: string, value: number): void {
   }
 }
 
+/**
+ * Dispatch one nested tool call on the loaded Harness line. Harness 0.2.2
+ * replaced the single-call `execute({ callId, name, arguments })` contract with
+ * a batch input (`{ calls }`) and a `ToolBatchResult`; 0.2.0 and earlier only
+ * accept the single call. The batch service is detected by `setExecutor`, which
+ * the batch API introduced.
+ */
+async function dispatchNestedTool(
+  ctx: Context,
+  exec: ToolRunContext,
+  toolName: string,
+  args: Record<string, unknown>,
+): Promise<ToolExecutionResult> {
+  const tools = ctx.tools as unknown as {
+    execute: (input: unknown) => Promise<unknown>
+    setExecutor?: unknown
+  }
+  const callId = `${exec.callId}:${toolName}:${randomUUID()}` as ToolCallId
+  if (typeof tools.setExecutor === 'function') {
+    const batch = await tools.execute({
+      calls: [{ type: 'tool-call', id: callId, name: toolName, arguments: JSON.stringify(args) }],
+      signal: exec.signal,
+      ...(exec.agent !== undefined ? { agent: exec.agent } : {}),
+      ...(exec.toolSet !== undefined ? { toolSet: exec.toolSet } : {}),
+    }) as { results: { callId: ToolCallId; result: ToolExecutionResult }[] }
+    const settled = batch.results.find(entry => entry.callId === callId) ?? batch.results[0]
+    if (settled === undefined) throw new Error(`tool-memory-filesystem: nested ${toolName} returned no result`)
+    return settled.result
+  }
+  return await tools.execute({
+    callId,
+    rootCallId: exec.rootCallId,
+    name: toolName,
+    arguments: args,
+    parent: exec.token,
+    signal: exec.signal,
+    ...(exec.agent !== undefined ? { agent: exec.agent } : {}),
+    ...(exec.toolSet !== undefined ? { toolSet: exec.toolSet } : {}),
+  }) as ToolExecutionResult
+}
+
 function foldSearchTitle(title: string): string {
   return title.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 }
@@ -1126,15 +1168,7 @@ export function apply(ctx: Context, config: Config): void {
       if (ctx.tools.get('wiki_semantic_search') !== undefined) {
         let semanticResult
         try {
-          semanticResult = await ctx.tools.execute({
-            callId: `${exec.callId}:wiki_semantic_search:${randomUUID()}` as typeof exec.callId,
-            rootCallId: exec.rootCallId,
-            name: 'wiki_semantic_search',
-            arguments: { query: args.query },
-            parent: exec.token,
-            signal: exec.signal,
-            ...(exec.agent !== undefined ? { agent: exec.agent } : {}),
-          })
+          semanticResult = await dispatchNestedTool(ctx, exec, 'wiki_semantic_search', { query: args.query })
         } catch (error) {
           ctx.logger?.warn('tool-memory-filesystem: semantic fusion skipped: ' + String(error))
           semantic = 'error'

@@ -14,7 +14,7 @@ import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool, type ToolExecutionResult, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ApprovalService } from '@deepseek-ai/dsh-user-approval'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { formatBeijingTime } from '@jacklika/dsh-memory-time'
@@ -247,21 +247,66 @@ function textFromContent(content: ContentBlock[]): string {
     .join('')
 }
 
+/**
+ * Dispatch one nested tool call on the loaded Harness line. Harness 0.2.2
+ * replaced the single-call `execute({ callId, name, arguments })` contract with
+ * a batch input (`{ calls }`) and a `ToolBatchResult`, while 0.2.0 and earlier
+ * only accept the single call. The batch service is detected by `setExecutor`,
+ * which the batch API introduced, so one package still runs on both lines.
+ */
+async function dispatchTool(
+  ctx: Context,
+  callId: ToolCallId,
+  toolName: string,
+  args: Record<string, unknown>,
+  exec: ToolRunContext | undefined,
+  agent: unknown,
+  signal: AbortSignal,
+): Promise<ToolExecutionResult> {
+  const tools = ctx.tools as unknown as {
+    execute: (input: unknown) => Promise<unknown>
+    setExecutor?: unknown
+  }
+  // The batch API requires a static service method; invoking it through the
+  // narrowed view keeps the legacy branch type-checked against 0.2.2 types.
+  const execute = (input: unknown): Promise<unknown> => tools.execute(input)
+  if (typeof tools.setExecutor === 'function') {
+    const batch = await execute({
+      calls: [{ type: 'tool-call', id: callId, name: toolName, arguments: JSON.stringify(args) }],
+      signal,
+      ...(agent !== undefined ? { agent } : {}),
+      ...(exec !== undefined && exec.toolSet !== undefined ? { toolSet: exec.toolSet } : {}),
+    }) as { results: { callId: ToolCallId; result: ToolExecutionResult }[] }
+    const settled = batch.results.find(entry => entry.callId === callId) ?? batch.results[0]
+    if (settled === undefined) throw new Error(`memory-curator: nested ${toolName} returned no result`)
+    return settled.result
+  }
+  return await execute({
+    callId,
+    ...(exec !== undefined ? { rootCallId: exec.rootCallId, parent: exec.token } : {}),
+    name: toolName,
+    arguments: args,
+    signal,
+    ...(agent !== undefined ? { agent } : {}),
+    ...(exec !== undefined && exec.toolSet !== undefined ? { toolSet: exec.toolSet } : {}),
+  }) as ToolExecutionResult
+}
+
 async function callTool<T>(
   ctx: Context,
   exec: ToolRunContext,
   toolName: string,
   args: Record<string, unknown>,
 ): Promise<T> {
-  const result = await ctx.tools.execute({
-    callId: ToolCallId(`${exec.callId}:${toolName}:${randomUUID()}`),
-    rootCallId: exec.rootCallId,
-    name: toolName,
-    arguments: args,
-    parent: exec.token,
-    signal: exec.signal,
-    ...(exec.agent !== undefined ? { agent: exec.agent } : {}),
-  })
+  const result = await dispatchTool(
+    ctx,
+    ToolCallId(`${exec.callId}:${toolName}:${randomUUID()}`),
+    toolName,
+    args,
+    exec,
+    exec.agent,
+    exec.signal,
+  )
   if (result.isError) {
     throw new Error(`memory-curator: nested ${toolName} failed: ${result.error.message}`)
   }

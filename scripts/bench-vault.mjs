@@ -17,6 +17,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as ToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as MemoryFilesystem from '../packages/tool-memory-filesystem/lib/index.js'
 // `rankNotes` is the ranking half of `wiki_search`, but the package entry point
 // re-exports only `buildIndex`, so the search phase imports the built module.
@@ -124,6 +125,7 @@ async function mountHarness(vault, notes, withGit = false) {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(ToolExecutor)
   if (withGit) {
     await ctx.plugin(MemoryGit, { vaultRoot: vault, nestedRepo: 'init', toolNames: ['wiki_write', 'memory_forget'] })
   }
@@ -147,12 +149,14 @@ function resultText(result) {
 }
 
 async function callToolJson(ctx, name, args, callId) {
-  const result = await ctx.tools.execute({
+  const id = ToolCallId(callId)
+  const batch = await ctx.tools.execute({
+    calls: [{ type: 'tool-call', id, name, arguments: JSON.stringify(args) }],
     signal: new AbortController().signal,
-    callId: ToolCallId(callId),
-    name,
-    arguments: args,
   })
+  const settled = batch.results.find(entry => entry.callId === id) ?? batch.results[0]
+  if (settled === undefined) throw new Error(`${name} returned no result`)
+  const result = settled.result
   if (result.isError) throw new Error(`${name} failed: ${resultText(result)}`)
   return JSON.parse(resultText(result))
 }

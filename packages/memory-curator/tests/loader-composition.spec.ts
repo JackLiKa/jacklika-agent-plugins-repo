@@ -11,6 +11,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as ToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as MemoryCurator from '@jacklika/dsh-memory-curator'
 import * as MemoryGit from '@jacklika/dsh-memory-git'
 import * as MemoryScope from '@jacklika/dsh-memory-scope'
@@ -48,6 +49,7 @@ async function boot(vaultRoot: string, approval?: { request: (details: { reason:
   await writeFile(configPath, [
     "- name: '@deepseek-ai/dsh-system-prompt'",
     "- name: '@deepseek-ai/dsh-tools'",
+    "- name: '@deepseek-ai/dsh-tool-executor-native'",
     ...(withScope ? ["- name: '@jacklika/dsh-memory-scope'"] : []),
     ...(withGit ? ["- name: '@jacklika/dsh-memory-git'", '  config:', `    vaultRoot: ${vaultRoot}`, '    nestedRepo: init', '    toolNames: ["wiki_write", "memory_forget"]'] : []),
     "- name: '@jacklika/dsh-memory-curator'",
@@ -73,6 +75,7 @@ async function boot(vaultRoot: string, approval?: { request: (details: { reason:
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
+    ['@deepseek-ai/dsh-tool-executor-native', ToolExecutor],
     ['@jacklika/dsh-memory-git', MemoryGit],
     ['@jacklika/dsh-memory-scope', MemoryScope],
     ['@jacklika/dsh-memory-curator', MemoryCurator],
@@ -374,11 +377,20 @@ describe('memory-curator real Loader composition through cordis.yml', () => {
     const id = 'shared/notes/deploy-runbook.md'
     await capture(ctx, 'race-first', 'Deploy runbook', 'First conclusion.', 'agent-1', vault)
     const execute = ctx.tools.execute.bind(ctx.tools)
-    const spy = vi.spyOn(ctx.tools, 'execute').mockImplementation(async args => {
-      if (args.name === 'wiki_write' && args.arguments?.mode === 'overwrite') {
+    // The packages dispatch through either the legacy single-call shape or the
+    // 0.2.2 batch shape; inspect both so the simulated concurrent write still
+    // lands between the read and the guarded overwrite.
+    const spy = vi.spyOn(ctx.tools, 'execute').mockImplementation(async (input: any) => {
+      const calls = input !== null && typeof input === 'object' && Array.isArray(input.calls) ? input.calls : [input]
+      const overwrite = calls.find((call: any) => {
+        if (call?.name !== 'wiki_write') return false
+        const parsed = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments
+        return parsed?.mode === 'overwrite'
+      })
+      if (overwrite !== undefined) {
         await writeFile(join(vault, id), '---\ntitle: Deploy runbook\n---\n\n# Deploy runbook\n\nConcurrent conclusion.\n')
       }
-      return execute(args)
+      return execute(input)
     })
     try {
       const update = await capture(ctx, 'race-update', 'Deploy runbook', 'Stale conclusion.', 'agent-1', vault, { requireExisting: true })
@@ -477,9 +489,12 @@ describe('memory-curator real Loader composition through cordis.yml', () => {
     const id = 'shared/notes/new-decision.md'
     await mkdir(join(vault, 'shared', 'notes'), { recursive: true })
     const execute = ctx.tools.execute.bind(ctx.tools)
-    const spy = vi.spyOn(ctx.tools, 'execute').mockImplementation(async args => {
-      if (args.name === 'wiki_write') await writeFile(join(vault, id), '# Another writer\n')
-      return execute(args)
+    const spy = vi.spyOn(ctx.tools, 'execute').mockImplementation(async (input: any) => {
+      const calls = input !== null && typeof input === 'object' && Array.isArray(input.calls) ? input.calls : [input]
+      if (calls.some((call: any) => call?.name === 'wiki_write')) {
+        await writeFile(join(vault, id), '# Another writer\n')
+      }
+      return execute(input)
     })
     try {
       const result = await capture(ctx, 'create-race', 'New decision', 'Do not overwrite.', 'agent-1', vault)
