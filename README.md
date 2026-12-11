@@ -6,12 +6,14 @@ DeepSeek Harness plugin suite: the memory vault chain plus future plugin packs. 
 
 | Package | Role |
 |---|---|
-| `@jacklika/dsh-tool-memory-filesystem` | `wiki_read` / `wiki_search` / `wiki_write` tools over an Obsidian-compatible Markdown vault |
+| `@jacklika/dsh-tool-memory-filesystem` | `memory_runtime_info` / `wiki_read` / `wiki_search` / `wiki_index` / `wiki_write` / `wiki_history` / `wiki_restore` tools over an Obsidian-compatible Markdown vault |
 | `@jacklika/dsh-tool-memory-graph` | `wiki_graph` link-graph queries over the vault |
 | `@jacklika/dsh-tool-memory-vector` | `wiki_semantic_search` embedding search (needs an OpenAI-compatible endpoint) |
 | `@jacklika/dsh-memory-scope` | Rewrites `wiki_write` ids into per-agent `agents/<key>/` namespaces |
 | `@jacklika/dsh-memory-queue` | Serializes writes with a cross-process `mkdir` lock |
 | `@jacklika/dsh-memory-git` | Commits `shared/` writes to the vault's own git repo |
+| `@jacklika/dsh-memory-curator` | `memory_recall` / `memory_capture` / `memory_correct` / `memory_forget` / `memory_compact`, with tag-driven category routing |
+| `@jacklika/dsh-memory-anchor` | Per-turn auto-capture notes driven by the session event feed |
 | `@jacklika/dsh-memory` | Profile bundle mounting the whole chain in waterfall order |
 | `@jacklika/dsh-memory-mcp` | Zero-dependency MCP stdio server exposing the vault to any MCP client (single-writer semantics) |
 
@@ -23,6 +25,11 @@ DeepSeek Harness plugin suite: the memory vault chain plus future plugin packs. 
 | `@jacklika/dsh-llm-qoder` | Mounts the local `qodercli` as the `qoder` and `qoder-byok` routes: live CLI catalog, warm per-session inner sessions, image input, provider cache-token buckets |
 
 Both are forks of third-party plugins, absorbed with upstream attribution and an itemized local-change list in each package README. Neither is a Bundle member: a profile mounts them on demand, and each rides an external CLI login (`devin auth login`, `qodercli`) instead of a dsh-side credential.
+
+## Recent releases
+
+- **0.1.7-rc.42** — verified on DeepSeek Harness `0.2.2-rc.5`. The nested-dispatch tools detect the 0.2.2 batch `ctx.tools.execute` contract by its `setExecutor` method, so one build still runs on the 0.1.7/0.2.0 lines; 0.2.2 compositions must also mount a tool executor (`-native` or `-ptc`). Peer window: `>=0.1.7-rc.1 <0.3.0-0 || >=0.2.0-rc.1 <0.3.0-0 || >=0.2.2-rc.1 <0.3.0-0`, Cordis `>=4.0.4 <4.2.0-0`.
+- **0.1.7-rc.41** — `memory_capture` can route shared notes into category subdirectories. Configure curator `categories` as `<category>` → `<tags>`, or pass `category` on one call; unmatched captures keep the flat layout and an explicit `id` still wins. New read-only `wiki_index(under?, maxNotes?, includeTags?)` lists the vault grouped by directory and frontmatter tag, bounded by `maxIndexNotes` with an explicit `truncated` flag.
 
 ## Skills
 
@@ -53,11 +60,11 @@ All paths converge on one local Markdown vault; there is no network listener and
 The formal entry is the Bundle package, not the monorepo root:
 
 ```sh
-dsh plugin --profile memory add @jacklika/dsh-memory@0.1.7-rc.10
+dsh plugin --profile memory add @jacklika/dsh-memory@0.1.7-rc.42
 dsh --profile memory --dump-config
 ```
 
-The Bundle installs all six runtime members and must follow `@deepseek-ai/dsh-base`; the Profile also needs an application layer. The suite is a private plugin package and is not published to a public registry, so install it from a checkout: run `pnpm build`, then pass an absolute path to `packages/memory` — see [Private and local installation](docs/usage.md#private-and-local-installation). `pnpm test:profile` remains the reproducible tarball-level installation test. See [Install and use](docs/usage.md) for registry, private, and local paths, PowerShell, Skill, enable/disable, and uninstall instructions, and [Compatibility](docs/compatibility.md) for exact verified versions.
+The Bundle installs all seven runtime members and must follow `@deepseek-ai/dsh-base`; the Profile also needs an application layer. The suite is published on npm under the `@jacklika` scope; installing from a checkout is equally supported: run `pnpm build`, then pass an absolute path to `packages/memory` — see [Private and local installation](docs/usage.md#private-and-local-installation). `pnpm test:profile` remains the reproducible tarball-level installation test. See [Install and use](docs/usage.md) for registry, private, and local paths, PowerShell, Skill, enable/disable, and uninstall instructions, and [Compatibility](docs/compatibility.md) for exact verified versions.
 
 ## Develop
 
