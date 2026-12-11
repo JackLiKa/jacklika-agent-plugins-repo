@@ -1,7 +1,7 @@
 {
   "name": "@jacklika/dsh-memory-queue",
   "description": "Serializes selected model-facing tool calls (default wiki_write) through the tools/execute waterfall so same-vault mutations cannot race.",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "publishConfig": {
     "access": "public"
   },
@@ -35,7 +35,7 @@
     "@jacklika/dsh-tool-memory-filesystem": "workspace:^"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.0.4",
-    "@deepseek-ai/dsh-tools": ">=0.1.7-rc.1 <0.3.0-0 || >=0.2.0-rc.1 <0.3.0-0"
+    "@deepseek-ai/cordis": ">=4.0.4 <4.2.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.1.7-rc.1 <0.3.0-0 || >=0.2.0-rc.1 <0.3.0-0 || >=0.2.2-rc.1 <0.3.0-0"
   }
 }
