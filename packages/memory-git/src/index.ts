@@ -193,10 +193,29 @@ async function commitForget(vault: string, id: string, archivedTo: string, resol
   containedPath(vault, id)
   containedPath(vault, archivedTo)
   await ensureRepo(vault, resolved, signal, logger)
-  const paths = [id, archivedTo]
+  // The archive move already happened, so the source path may be gone. git
+  // rejects a pathspec that matches no file, and an untracked source has no
+  // index entry to stage a deletion from — keep only paths that exist now or
+  // are tracked in the index. Passing the never-tracked source made the add
+  // fail with "pathspec did not match", leaving the archive copy uncommitted.
+  const tracked = async (path: string): Promise<boolean> => {
+    try {
+      // A missing pathspec is the expected answer here, not a repository
+      // problem, so the probe runs without the failure warning.
+      await git(vault, ['ls-files', '--error-unmatch', '--', path], resolved, signal, undefined)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const paths: string[] = []
+  for (const path of [id, archivedTo]) {
+    if (await stat(join(vault, path)).then(() => true, () => false) || await tracked(path)) paths.push(path)
+  }
+  if (paths.length === 0) return
   const status = await git(vault, ['status', '--porcelain', '--', ...paths], resolved, signal, logger)
   if (status.trim() === '') return
-  await git(vault, ['add', '--', ...paths], resolved, signal, logger)
+  await git(vault, ['add', '-A', '--', ...paths], resolved, signal, logger)
   await git(vault, [
     '-c', `user.name=${resolved.authorName}`,
     '-c', `user.email=${resolved.authorEmail}`,

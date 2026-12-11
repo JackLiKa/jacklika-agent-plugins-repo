@@ -310,6 +310,46 @@ describe('memory-git real Loader composition through cordis.yml', () => {
     expect((JSON.parse(resultText(forgetResult)) as { committed?: boolean }).committed).toBe(true)
   })
 
+  it('commits the archive move when the forgotten note was never tracked', async () => {
+    const dir = await vault()
+    const ctx = await boot(dir, ['    toolNames: ["wiki_write", "memory_forget"]'])
+    // A note written outside the tools has no directory in the vault history.
+    await mkdir(join(dir, 'shared', 'notes'), { recursive: true })
+    await writeFile(join(dir, 'shared', 'notes', 'untracked.md'), '# Untracked\n\nNever written through a tool.\n')
+
+    const read = await ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: ToolCallId('uf-read'),
+      name: 'wiki_read',
+      arguments: { id: 'shared/notes/untracked.md' },
+    })
+    expect(read.isError).toBe(false)
+    if (read.isError) throw new Error('expected wiki_read success')
+    const version = (JSON.parse(resultText(read)) as { version: string }).version
+
+    const forget = await ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: ToolCallId('uf-forget'),
+      name: 'memory_forget',
+      arguments: { id: 'shared/notes/untracked.md', baseVersion: version },
+    })
+    expect(forget.isError).toBe(false)
+    if (forget.isError) throw new Error(`expected memory_forget success: ${resultText(forget)}`)
+    const out = JSON.parse(resultText(forget)) as { archivedTo: string; committed?: boolean }
+    expect(out.archivedTo).toBe('archive/shared/notes/untracked.md')
+    expect(out.committed).toBe(true)
+
+    const archived = await readFile(join(dir, 'archive', 'shared', 'notes', 'untracked.md'), 'utf8')
+    expect(archived).toContain('Never written through a tool.')
+    const log = await gitLog(dir)
+    expect(log).toContain('memory_forget: shared/notes/untracked.md -> archive/shared/notes/untracked.md')
+    // The archive copy is part of the commit, not left as an untracked file.
+    const tracked = await execFileAsync('git', ['-C', dir, 'ls-files', '--error-unmatch', '--', 'archive/shared/notes/untracked.md'])
+    expect(tracked.stdout.trim()).toBe('archive/shared/notes/untracked.md')
+    const status = await execFileAsync('git', ['-C', dir, 'status', '--porcelain', '--', 'shared/notes/untracked.md', 'archive/shared/notes/untracked.md'])
+    expect(status.stdout.trim()).toBe('')
+  })
+
   it('records wiki_history and commits wiki_restore as a forward commit', async () => {
     const dir = await vault()
     const ctx = await boot(dir, ['    toolNames: ["wiki_write", "wiki_restore"]'])
