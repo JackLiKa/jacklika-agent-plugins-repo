@@ -15,7 +15,7 @@
   },
   "scripts": {
     "test": "vitest run && node packages/memory-mcp/tests/smoke.mjs",
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -b --force",
     "lint": "oxlint --deny-warnings .",
     "build": "tsc -b",
     "verify-translation-pairing": "node scripts/verify-translation-pairing.mjs",

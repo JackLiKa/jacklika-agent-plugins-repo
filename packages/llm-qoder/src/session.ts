@@ -435,7 +435,7 @@ export class QoderSession {
    *   null for a pure tool-result continuation.
    */
   async *stream(options: GenerateOptions, feed: string | readonly ChannelContent[] | null): AsyncGenerator<StreamChunk> {
-    if (this.queue !== null) throw new LlmError(`qoder session ${this.sessionId} already has a turn in flight`, 'CONFLICT')
+    if (this.queue !== null) throw new LlmError(`qoder session ${this.sessionId} already has a turn in flight`, 'INVALID_REQUEST')
     if (this.disposed) throw new LlmError(`qoder session ${this.sessionId} was disposed`, 'TRANSPORT')
     const q = this.ensureStarted()
     this.queue = new TurnQueue()

@@ -6,6 +6,7 @@ import {
   ExaCodeiumCommonPb_StopReason,
 } from '../proto/gen/devin_pb.ts'
 import type {
+  BuiltinLlmFailureCode,
   ToolCallId,
   ContentBlock,
   FinishReason,
@@ -213,25 +214,26 @@ function mapFinishReason(reason: ExaCodeiumCommonPb_StopReason): FinishReason {
   }
 }
 
-export function connectErrorCode(message: string): string {
+export function connectErrorCode(message: string): BuiltinLlmFailureCode {
   const colonIdx = message.indexOf(':')
   if (colonIdx >= 0) {
     const code = message.slice(0, colonIdx).trim()
-    const known: Record<string, string> = {
+    const known: Record<string, BuiltinLlmFailureCode> = {
       invalid_argument: 'INVALID_REQUEST',
       failed_precondition: 'INVALID_REQUEST',
       out_of_range: 'INVALID_REQUEST',
       unimplemented: 'INVALID_REQUEST',
       unauthenticated: 'AUTH',
       permission_denied: 'AUTH',
-      not_found: 'NOT_FOUND',
+      not_found: 'INVALID_REQUEST',
       resource_exhausted: 'RATE_LIMIT',
       deadline_exceeded: 'TIMEOUT',
       unavailable: 'SERVER',
       internal: 'SERVER',
       unknown: 'SERVER',
     }
-    if (known[code]) return known[code]!
+    const mapped = known[code]
+    if (mapped !== undefined) return mapped
   }
   return 'TRANSPORT'
 }
