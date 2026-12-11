@@ -224,7 +224,7 @@
 
 | 字段 | 工具 | 含义 |
 |---|---|---|
-| `version` | `wiki_read`、`wiki_write`、`wiki_correct`、`memory_capture` | 笔记文本的 SHA-1；作为 `baseVersion` 回传 |
+| `version` | `wiki_read`、`wiki_write`、`memory_correct`、`memory_capture` | 笔记文本的 SHA-1；作为 `baseVersion` 回传 |
 | `committed` | 挂载 `memory-git` 的写入工具 | 仅当 git 命令完成时为 `true`；`false` 或缺失表示文件已存在但提交未完成 |
 | `conflict` | `memory_capture` | 标题冲突需要策略裁决 |
 | `truncated` | `wiki_search`、`wiki_index`、`wiki_graph_page` | 结果上限截断了返回列表 |

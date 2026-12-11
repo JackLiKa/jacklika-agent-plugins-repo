@@ -224,7 +224,7 @@ Complete tool and configuration reference for the `@jacklika` memory suite. Pack
 
 | Field | Tools | Meaning |
 |---|---|---|
-| `version` | `wiki_read`, `wiki_write`, `wiki_correct`, `memory_capture` | SHA-1 of the note text; pass back as `baseVersion` |
+| `version` | `wiki_read`, `wiki_write`, `memory_correct`, `memory_capture` | SHA-1 of the note text; pass back as `baseVersion` |
 | `committed` | write tools with `memory-git` | `true` only when the git command completed; a `false` or missing value means the file exists but the commit did not |
 | `conflict` | `memory_capture` | A title conflict required a policy decision |
 | `truncated` | `wiki_search`, `wiki_index`, `wiki_graph_page` | A result cap cut the returned list |
