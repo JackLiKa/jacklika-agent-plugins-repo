@@ -2,8 +2,8 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/README.md
-README.md: f06113c48adaab3719a4a39ea9bcf9f5d9812897
-README.zh.md: 829ebaa5507b3b04087a92eceff0c3ed6bbeb7e9
+README.md: c9e93ad7bbebb29fbf63ee12adf5d02670415f21
+README.zh.md: bb8accd608d43c83e6f909d160231b26f0a26018
 adding-plugins.md: d922fc2d1bd8fd74cdd4b929a495ca5b9edf7602
 adding-plugins.zh.md: 6330ca8d86a6b7beb0e991c1125be0488e135f9c
 architecture.md: 17e80da3fa0aa0f5b07aa747fe2cd855e08c9fb3
@@ -12,11 +12,13 @@ compatibility.md: 40286f415e97eafc2d7aa5c58636c55d3dd92893
 compatibility.zh.md: 80a85e18ae804dfa33d9cc66274d33d645625d32
 governance.md: e7e5e5da79a44ecde10e937e38be089b1ceaceb9
 governance.zh.md: 48bc6370d6024fea7374994cb2657a54c2e5cf64
-mcp-server.md: 1a15de7cc7259e0d3da1d51f0ab8b75faac51c67
-mcp-server.zh.md: 6c73d5639c2274b68662a65ea2a7f6c9af55b74c
+reference.md: 2821ccfaf00d6896cb0c03abe052734f011ef6ec
+reference.zh.md: 7ea508534b92f9840b9a9e2a3c2144f0a4e1b690
+mcp-server.md: 9a7cec800c7ff7a1d170399ff109a357e4b69794
+mcp-server.zh.md: 0b55cdb29f821049a59739a6b73011be630bd4a0
 security.md: 24bb19bd0c9625dc12f1a697859a06ab7f1011b0
 security.zh.md: 9a758517da0891c39da981aa3f54424604314a9a
-usage.md: bd3e357491b65521b885575873192958decadc0e
-usage.zh.md: c7dec49b0a543c94418b5a8c5f5ff4c1f077a46a
+usage.md: a8af8811baf3a71270f9993a14276a2c403188b5
+usage.zh.md: 5aaf41e004c4f71614862108181faa2d61326cb4
 RELEASING.md: 0327f661c2ac444f4de83fee6ed7d05f123670e2
 RELEASING.zh.md: 59cad0710661e714b35d0e9b454070a52a287850

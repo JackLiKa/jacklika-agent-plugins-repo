@@ -2,15 +2,17 @@
 
 可安装入口是 `@jacklika/dsh-memory`。仓库根目录是私有 pnpm workspace，不是 Bundle；不要把 GitHub 仓库根地址传给 `dsh plugin add`。
 
+完整的工具与配置参考见 [reference.md](reference.md)。
+
 ## 从 registry 安装
 
-各包发布后，把 Bundle 安装进已有或新 Profile：
+套件已发布到 npm 的 `@jacklika` scope。把 Bundle 安装进已有或新 Profile：
 
 ```sh
-dsh plugin --profile memory add @jacklika/dsh-memory@0.1.7-rc.10
+dsh plugin --profile memory add @jacklika/dsh-memory@0.1.7-rc.44
 ```
 
-Bundle 以运行时依赖带齐六个成员包，无需逐个安装。确保 `@deepseek-ai/dsh-base` 位于记忆 Bundle 之前，并加入 `@deepseek-ai/dsh-headless` 或 `@deepseek-ai/dsh-web-app` 等应用层。检查最终顺序：
+Bundle 以运行时依赖带齐七个成员包，无需逐个安装。确保 `@deepseek-ai/dsh-base` 位于记忆 Bundle 之前，并加入 `@deepseek-ai/dsh-headless` 或 `@deepseek-ai/dsh-web-app` 等应用层。检查最终顺序：
 
 ```sh
 dsh --profile memory --dump-config
@@ -30,7 +32,7 @@ dsh plugin --profile memory remove @jacklika/dsh-memory
 
 ## 私人安装与本地安装
 
-本套件是私人插件包，不发布到公共 registry。直接从 checkout 安装，不需要 registry，也不需要发布：
+也支持直接从 checkout 安装，用于未发布改动或离线环境，不需要 registry 步骤：
 
 ```sh
 pnpm install --frozen-lockfile
@@ -65,7 +67,7 @@ dsh plugin --profile memory remove @jacklika/dsh-memory
 
 ### 私人 registry
 
-需要在多台机器安装或分享时，把全部八个包发布到私人 registry，并让 Plugin Manager 指向它。Harness 对不在其配置集合内的 registry 单独询问，因此私人 registry 不会回落到公共 registry。在 `plugin-manager` row 上设置 `registry`；认证沿用 pnpm 自身配置（`.npmrc`）：
+需要在多台机器安装时，把全部包发布到自己的 registry，并让 Plugin Manager 指向它。Harness 对不在其配置集合内的 registry 单独询问，因此私人 registry 不会回落到公共 registry。在 `plugin-manager` row 上设置 `registry`；认证沿用 pnpm 自身配置（`.npmrc`）：
 
 ```yaml
 - id: plugin-manager
@@ -75,7 +77,7 @@ dsh plugin --profile memory remove @jacklika/dsh-memory
 
 然后按[从 registry 安装](#从-registry-安装)中的方式按名称与版本安装。
 
-## 未发布时的本地 tarball 验证
+## 打包 tarball 验证
 
 仓库会构建并打包全部包、检查 tarball 内容，并在不引用源码 workspace 的独立目录里安装打包后的 Bundle：
 
@@ -93,7 +95,7 @@ pnpm test:pack
 pnpm test:profile
 ```
 
-`pnpm pack:all` 默认把 tarball 写到 `artifacts/packages/`。发布 registry 之前，`test:profile` 是受支持且可复现的本地安装路径：它为所有尚未发布的成员 tarball 提供临时 pnpm overrides，运行真实 `dsh plugin` 命令，验证 `--dump-config`，卸载，并确认 Vault 保留。只安装 Bundle tarball 无法从 npm 解析尚未发布的成员包，因此不能作为正常流程。
+`pnpm pack:all` 默认把 tarball 写到 `artifacts/packages/`。`test:profile` 是可复现的本地安装路径：它用临时 pnpm overrides 把打包后的 Bundle 指向本地成员 tarball，运行真实 `dsh plugin` 命令，验证 `--dump-config`，卸载，并确认 Vault 保留。已发布的 Bundle 则从 registry 解析成员。
 
 ## 配置 Vault
 
@@ -188,13 +190,15 @@ Bundle 默认 `.plugins/memory/` 会把知识库放在项目工作区内部，�
 
 ## Memory curator 工作流
 
-Bundle 包含 `memory-curator`，提供三个高层工具。它们会自动注册到工具表，但除非挂载 `memory-vault` skill（见[单独挂载 Skill](#单独挂载-skill)），模型不会主动在任务前后调用它们。
+Bundle 包含 `memory-curator`，提供五个高层工具。它们会自动注册到工具表，但除非挂载 `memory-vault` skill（见[单独挂载 Skill](#单独挂载-skill)），模型不会主动在任务前后调用它们。
 
 - `memory_recall(query)` — 在开发任务开始时调用。搜索知识库中的相关笔记，让 agent 基于已有上下文继续工作，而不是重复提问。其 `total` 始终报告全库命中数，即使返回的命中列表被截断；任一层截断（搜索层上限或 recall 自身的 20 条展示上限）都会令 `truncated` 为 `true`，模型据此知道何时该收窄查询。`memory-anchor` 写入的逐回合自动入库笔记会从命中列表中隐藏，并从 `total` 中扣除，记账内容不会挤占策展知识。
 - `memory_capture(title, summary, ...)` — 在有意义的任务结束时调用。它根据标题生成稳定笔记 id，检查是否与现有笔记冲突；若发现冲突，会请求用户审批，通过后再把知识写入共享策展区。传入 `requireExisting: true` 表示严格更新由标题推导或显式指定的目标 `id`（不会重定向到同标题的其他笔记，目标必须已存在）：默认以完整的当前结论覆盖旧正文、不请求审批，笔记缺失时失败而不是静默新建。只有新增材料才显式传 `mode: 'append'`，此时旧正文仍可见。捕获会直接检查目标是否存在，并独立于宽泛关键词搜索的结果上限检查全 Vault 精确同标题命中；未指定明确 id 且多个笔记同标题时拒绝猜选。
 - `memory_correct(id, baseVersion, summary, details?, tags?)` — 纠错前先对精确目标调用 `wiki_read`，再传入返回的 `id`、作为 `baseVersion` 的 `version` 和完整新结论。笔记缺失或版本变化时拒绝写入；旧正文被替换，未指定的元数据保留。不追加，也不根据标题猜选目标。
+- `memory_forget(id, baseVersion)` — 把一条策展笔记归档到 `archive/<原 id>`；`memory-git` 提交这次移动，原 id 仍可读取，搜索与图谱默认排除它。版本过期时失败关闭。
+- `memory_compact(scope?, maxAgeDays?, keepSessions?, dryRun?)` — 维护 pass。`scope: 'auto-capture'` 归档超过 `keepSessions` 的旧逐回合捕获；`scope: 'stale'` 归档早于 `maxAgeDays` 且无入链 `[[links]]` 的笔记。该 pass 只读取显式链接边，稠密关键词图不会撑大它。`dryRun: true` 预览选中项。
 
-`memory_capture` 默认 `scope: shared`，笔记落在 `shared/notes/` 下，由 `memory-git` 自动提交。若使用 `scope: private`，笔记会进入当前 agent 命名空间（`agents/<key>/`），不被其他 session 共享。
+`memory_capture` 还接受 `supersedes: [ids]`：新笔记提交后，列出的每篇笔记由 `memory_forget` 归档，新笔记在 frontmatter 记录这些 id——这是把多篇报告合并为一篇规范笔记的受支持方式。`memory_capture` 默认 `scope: shared`，笔记落在 `shared/notes/` 下，由 `memory-git` 自动提交。若使用 `scope: private`，笔记会进入当前 agent 命名空间（`agents/<key>/`），不被其他 session 共享。
 
 要让规模变大的 `shared/notes/` 保持可浏览，可配置 curator 的 `categories`（`<分类>` → `<选择标签>`）：捕获的标签命中第一个分类时，笔记落在 `shared/notes/<category>/<slug>.md`；未命中的捕获保持平铺，因此启用分类不会移动既有笔记。单次调用可显式传 `category`，也可用只读的 `wiki_index` 工具按目录与标签列出 Vault 分组：
 
@@ -277,9 +281,9 @@ Bundle 默认禁用 vector。只有显式提供 HTTP(S) endpoint 与 model 后�
 | 让 agent 做 | 然后核对 |
 |---|---|
 | 写一条 `shared/notes/x.md` | `<workspace>/.plugins/memory/shared/notes/x.md` 存在，且 `git -C <vault> log --oneline` 有一条作者为 `dsh-memory-git` 的 `wiki_write` 提交 |
-| 写一条私有笔记 `daily/x.md` | 落到 `<vault>/agents/<session id>/daily/x.md`，且**没有** Git 提交 |
+| 写一条私有笔记 `daily/x.md` | 落到 `<vault>/agents/<session id>/daily/x.md`；`memory-git` 默认提交 `agents/`，如需排除请设 `prefixes: ['shared/']` |
 | 读取笔记并跟随 `[[链接]]` | `wiki_read` 在 `linkedNotes` 中返回被链接的笔记 |
-| 搜索 vault / 展示链接图 | `wiki_search` 返回被上限截断的命中列表外加 `total`（无论是否截断都是全部命中数）与 `truncated`；`wiki_graph` 返回节点与边，节点/边上限分别由 `truncated`/`edgesTruncated` 标记 |
+| 搜索 vault / 展示链接图 | `wiki_search` 返回被上限截断的命中列表外加 `total` 与 `truncated`；`wiki_graph` 返回节点与边，节点/边上限分别由 `truncated`/`edgesTruncated` 标记，`includeKeyword: false` 只返回显式 `[[link]]` 边 |
 | 查看 vault 的组织方式 | `wiki_index` 按目录与 frontmatter 标签列出 id 与标题，受 `maxIndexNotes` 限制并通过 `truncated` 报告截断 |
 
 `<vault>` 默认为 `<session workspace>/.plugins/memory/`。请单独挂载 `skills/memory-vault`（`customSkillDirs`），否则模型不会知道"先读后写"与 `baseVersion` 的约定。
@@ -300,7 +304,7 @@ Bundle 默认禁用 vector。只有显式提供 HTTP(S) endpoint 与 model 后�
 |---|---|
 | Bundle 无法识别 | 安装 `@jacklika/dsh-memory`，不要安装仓库根；检查打包后的 `package.json` 含 `dsh.bundle.patch`。 |
 | 成员包装上了但不构成 Profile 层 | 应传 `packages/memory`，而不是 `packages/tool-memory-filesystem`；不含 `dsh.bundle` 的包只会成为普通依赖。 |
-| 安装 Bundle tarball 报 `ERR_PNPM_FETCH_404` | 改用 checkout 路径安装（见[私人安装与本地安装](#私人安装与本地安装)），或把全部成员包发布到私人 registry。 |
+| Bundle 无法解析某个成员包 | 安装成员均已发布的 Bundle 版本，或改用 checkout 路径安装（见[私人安装与本地安装](#私人安装与本地安装)）。 |
 | 缺少 `lib/index.js` | 运行 `pnpm build`；发布前运行 `pnpm test:pack`。 |
 | peer 版本不兼容 | 使用 [compatibility.zh.md](compatibility.zh.md) 中声明的有界 Harness 版本范围内的版本；不要压制 peer 检查。 |
 | Git 不存在 | 安装 Git 并确认 `git --version` 可在 `PATH` 运行，或在自定义 Bundle 中不挂 `memory-git`。 |
@@ -309,3 +313,12 @@ Bundle 默认禁用 vector。只有显式提供 HTTP(S) endpoint 与 model 后�
 | 锁超时 | 检查其他活跃 writer；只有心跳持续不变且同机 PID 检查通过后才回收 stale lock。 |
 | Skill 未加载 | 检查 `customSkillDirs` 指向包含 `memory-vault/SKILL.md` 的目录；非 HMR Profile 需重启。 |
 | Vector endpoint 错误 | 检查 HTTP(S) URL、model、环境变量 key、timeout 与 OpenAI 兼容的 `data[].embedding` 响应。 |
+
+## 升級與復原檢查清單
+
+1. 升級前記錄使用中的 Profile、Bundle 版本和 Vault 根目錄。等寫入器閒置後備份 Markdown、附件和 Vault 自身的 Git 歷史。將備份放在使用中的 Vault 外，避免它出現在搜尋結果。
+2. 將已安裝的 Harness、Cordis 版本與[已驗證的相容範圍](compatibility.zh.md)比對。需要可重現部署時固定 Bundle 版本。Harness 0.2.2 的 Profile 除了基礎層與應用層，還需要工具執行器。
+3. 以獨立的 Profile 和 Vault 副本測試升級。執行[手動驗收](#手动可用性冒烟测试)。新增筆記前，先用 `memory_runtime_info` 確認實際使用的 Vault。
+4. 在隔離 Vault 驗證索引、私人與共用路徑，以及 `wiki_write` 回傳的寫入後版本。若啟用 Git，也驗證 `wiki_history`。寫入與提交是兩個結果；若提交失敗，先檢查回傳結果和 Git 狀態再重試。
+5. 遇到版本衝突時重新讀取確切筆記，將變更和最新內文整合，再以新的 `baseVersion` 重試。要取回較早的提交內容，先查歷史，再透過寫入佇列使用 `wiki_restore`。直接編輯檔案會繞過佇列，應視為外部寫入。
+6. 升級失敗時先停止受影響的寫入器，還原先前 Profile 與 Bundle 版本並核對 Vault 根目錄。只有需要時才從備份復原資料，且要先保留備份後新增的變更。恢復正常寫入前，再跑一次驗收。

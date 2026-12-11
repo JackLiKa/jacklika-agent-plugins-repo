@@ -16,6 +16,8 @@ DeepSeek Harness plugin suite: the memory vault chain plus future plugin packs. 
 | `@jacklika/dsh-memory-anchor` | Per-turn auto-capture notes driven by the session event feed |
 | `@jacklika/dsh-memory` | Profile bundle mounting the whole chain in waterfall order |
 | `@jacklika/dsh-memory-mcp` | Zero-dependency MCP stdio server exposing the vault to any MCP client (single-writer semantics) |
+| `@jacklika/dsh-memory-time` | Shared Vault timestamp formatter |
+| `@jacklika/dsh-todo-anchor` | Optional session to-do anchoring |
 
 ### LLM providers
 
@@ -25,6 +27,8 @@ DeepSeek Harness plugin suite: the memory vault chain plus future plugin packs. 
 | `@jacklika/dsh-llm-qoder` | Mounts the local `qodercli` as the `qoder` and `qoder-byok` routes: live CLI catalog, warm per-session inner sessions, image input, provider cache-token buckets |
 
 Both are forks of third-party plugins, absorbed with upstream attribution and an itemized local-change list in each package README. Neither is a Bundle member: a profile mounts them on demand, and each rides an external CLI login (`devin auth login`, `qodercli`) instead of a dsh-side credential.
+
+See the [complete package index](docs/README.md#package-index) for each package’s documentation.
 
 ## Recent releases
 
