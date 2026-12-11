@@ -747,4 +747,83 @@ describe('tool-memory-graph real Loader composition through cordis.yml', () => {
       expect(topKeyword.filter(edge => edge.from === node.id).length).toBeLessThanOrEqual(1)
     }
   })
+
+  it('omits keyword edges and link-only traversal when the keyword toggle is off', async () => {
+    const vault = await makeKeywordVault()
+    const ctx = await boot(vault)
+
+    const execute = (args: Record<string, unknown>, callId: string) => ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: ToolCallId(callId),
+      name: 'wiki_graph',
+      arguments: args,
+    })
+
+    const full = await execute({}, 'toggle-on')
+    if (full.isError) throw new Error('expected wiki_graph success')
+    const fullGraph = JSON.parse(resultText(full)) as Graph
+    expect(fullGraph.edges.some(edge => edge.type === 'keyword')).toBe(true)
+
+    const linksOnly = await execute({ includeKeyword: false }, 'toggle-off')
+    if (linksOnly.isError) throw new Error('expected wiki_graph success')
+    const linkGraph = JSON.parse(resultText(linksOnly)) as Graph
+    expect(linkGraph.edges.every(edge => edge.type === undefined)).toBe(true)
+    expect(linkGraph.edgesTotal).toBe(0)
+    // Node discovery does not depend on the toggle for a whole-vault call.
+    expect(linkGraph.nodes.map(node => node.id)).toEqual(fullGraph.nodes.map(node => node.id))
+  })
+
+  it('does not traverse keyword neighbors in a subgraph when keyword edges are off', async () => {
+    const vault = await makeKeywordVault()
+    const ctx = await boot(vault)
+
+    const subgraph = await ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: ToolCallId('subgraph-links-only'),
+      name: 'wiki_graph',
+      arguments: { id: 'notes/b.md', depth: 2, includeKeyword: false },
+    })
+    if (subgraph.isError) throw new Error('expected wiki_graph success')
+    const graph = JSON.parse(resultText(subgraph)) as Graph
+    // b.md and c.md share `word1` but have no explicit link; link-only BFS must
+    // leave b as the whole subgraph.
+    expect(graph.nodes.map(node => node.id)).toEqual(['notes/b.md'])
+  })
+
+  it('honours the keywordEdges configuration default', async () => {
+    const vault = await makeKeywordVault()
+    const ctx = await boot(vault, ['    keywordEdges: false'])
+    const result = await ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: ToolCallId('config-keyword-off'),
+      name: 'wiki_graph',
+      arguments: {},
+    })
+    if (result.isError) throw new Error('expected wiki_graph success')
+    const graph = JSON.parse(resultText(result)) as Graph
+    expect(graph.edgesTotal).toBe(0)
+  })
+
+  it('rejects a page cursor minted under a different keyword toggle', async () => {
+    const vault = await makeKeywordVault()
+    const ctx = await boot(vault)
+    const first = await ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: ToolCallId('toggle-page-first'),
+      name: 'wiki_graph_page',
+      arguments: { kind: 'edges', pageSize: 1, includeKeyword: true },
+    })
+    if (first.isError) throw new Error('expected wiki_graph_page success')
+    const cursor = (JSON.parse(resultText(first)) as { nextCursor: string | null }).nextCursor
+    expect(cursor).not.toBeNull()
+    const mismatched = await ctx.tools.execute({
+      signal: new AbortController().signal,
+      callId: ToolCallId('toggle-page-second'),
+      name: 'wiki_graph_page',
+      arguments: { kind: 'edges', pageSize: 1, includeKeyword: false, cursor },
+    })
+    expect(mismatched.isError).toBe(true)
+    if (!mismatched.isError) throw new Error('expected cursor rejection')
+    expect(mismatched.error.message).toContain('invalid graph cursor')
+  })
 })

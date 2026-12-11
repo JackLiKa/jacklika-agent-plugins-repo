@@ -73,6 +73,14 @@ export interface Config {
    */
   keywordEdgeTopK?: number
   /**
+   * Include derived keyword edges in `wiki_graph` and `wiki_graph_page`.
+   * Disabling them leaves only explicit `[[link]]` edges, which keeps the graph
+   * small when navigation is link-driven and avoids a multi-megabyte payload on
+   * a vault with dense shared vocabulary. A per-call `includeKeyword` overrides
+   * this default.
+   */
+  keywordEdges?: boolean
+  /**
    * Where `wiki_graph` subgraph keyword edges come from. `'full'` filters the
    * vault-wide keyword edge list down to the subgraph nodes — the historical
    * behavior, which can starve a subgraph when the global edge cap truncates
@@ -100,6 +108,7 @@ export const Config: z<Config> = z.object({
   excludeDirs: z.array(z.string()).default(['archive']),
   keywordMaxDocFraction: z.number().min(0).max(1).default(1),
   keywordEdgeTopK: z.number().min(0).default(0),
+  keywordEdges: z.boolean().default(true),
   subgraphEdgeScope: z.union(['full', 'frontier']).default('full'),
 })
 
@@ -467,6 +476,7 @@ async function buildGraph(
   resolved: ResolvedConfig,
   maxNodes: number,
   maxEdges: number,
+  includeKeyword: boolean,
   onSkip?: (path: string, error: unknown) => void,
   loaded?: LoadedNotes,
   maxKeywordPairs?: number,
@@ -488,9 +498,11 @@ async function buildGraph(
     }
   }
 
-  const noteTerms = new Map(capped.map(p => [p.id, p.terms]))
-  const sparsify: KeywordSparsify = { maxDocFraction: resolved.keywordMaxDocFraction, topK: resolved.keywordEdgeTopK }
-  edges.push(...buildKeywordEdges(noteTerms, maxKeywordPairs, sparsify))
+  if (includeKeyword) {
+    const noteTerms = new Map(capped.map(p => [p.id, p.terms]))
+    const sparsify: KeywordSparsify = { maxDocFraction: resolved.keywordMaxDocFraction, topK: resolved.keywordEdgeTopK }
+    edges.push(...buildKeywordEdges(noteTerms, maxKeywordPairs, sparsify))
+  }
 
   // Safety: every edge endpoint must be in the returned node set.
   const safeEdges = edges.filter(e => idSet.has(e.from) && idSet.has(e.to))
@@ -513,6 +525,7 @@ async function buildSubgraph(
   depth: number,
   maxNodes: number,
   maxEdges: number,
+  includeKeyword: boolean,
   onSkip?: (path: string, error: unknown) => void,
   loaded?: LoadedNotes,
   maxKeywordPairs?: number,
@@ -551,9 +564,10 @@ async function buildSubgraph(
     adjacency.set(p.id, neighbors)
   }
 
-  const noteTerms = new Map(parsed.map(p => [p.id, p.terms]))
   const sparsify: KeywordSparsify = { maxDocFraction: resolved.keywordMaxDocFraction, topK: resolved.keywordEdgeTopK }
-  const keywordEdges = buildKeywordEdges(noteTerms, maxKeywordPairs, sparsify)
+  const keywordEdges = includeKeyword
+    ? buildKeywordEdges(new Map(parsed.map(p => [p.id, p.terms])), maxKeywordPairs, sparsify)
+    : []
   for (const { from, to } of keywordEdges) {
     const list = adjacency.get(from) ?? []
     if (!list.includes(to)) list.push(to)
@@ -596,10 +610,12 @@ async function buildSubgraph(
     }
   }
 
-  const filteredKeywordEdges = resolved.subgraphEdgeScope === 'frontier'
-    ? buildKeywordEdges(new Map(ids.map(id => [id, parsedById.get(id)!.terms])), maxKeywordPairs, sparsify)
-    : keywordEdges.filter(e => idSet.has(e.from) && idSet.has(e.to))
-  edges.push(...filteredKeywordEdges)
+  if (includeKeyword) {
+    const filteredKeywordEdges = resolved.subgraphEdgeScope === 'frontier'
+      ? buildKeywordEdges(new Map(ids.map(id => [id, parsedById.get(id)!.terms])), maxKeywordPairs, sparsify)
+      : keywordEdges.filter(e => idSet.has(e.from) && idSet.has(e.to))
+    edges.push(...filteredKeywordEdges)
+  }
 
   return graphResult(nodes, edges, visited.size, maxNodes, maxEdges, resolved.excludeDirs, depth)
 }
@@ -658,6 +674,7 @@ interface GraphCursor {
   kind: 'nodes' | 'edges'
   id: string | null
   depth: number | null
+  includeKeyword: boolean
   offset: number
   snapshotId: string
 }
@@ -676,21 +693,24 @@ function parseCursor(cursor: string): GraphCursor {
   if (parsed.v !== 1 || !['nodes', 'edges'].includes(parsed.kind ?? '')
     || (parsed.id !== null && typeof parsed.id !== 'string')
     || (parsed.depth !== null && !Number.isSafeInteger(parsed.depth))
+    || (parsed.includeKeyword !== undefined && typeof parsed.includeKeyword !== 'boolean')
     || !Number.isSafeInteger(parsed.offset) || (parsed.offset ?? -1) < 0
     || typeof parsed.snapshotId !== 'string' || !/^[a-f0-9]{64}$/.test(parsed.snapshotId)) invalid()
-  return parsed as GraphCursor
+  // Cursors minted before the keyword toggle existed default to keyword edges on.
+  return { ...parsed, includeKeyword: parsed.includeKeyword ?? true } as GraphCursor
 }
 
 async function pageGraph(
   root: string, resolved: ResolvedConfig,
   kind: 'nodes' | 'edges', id: string | undefined, depth: number,
-  pageSize: number, cursor: string | undefined,
+  pageSize: number, cursor: string | undefined, includeKeyword: boolean,
   onSkip: (path: string, error: unknown) => void,
 ) {
   const parsedCursor = cursor === undefined ? undefined : parseCursor(cursor)
   const scopeId = id ?? null
   const scopeDepth = id === undefined ? null : depth
-  if (parsedCursor !== undefined && (parsedCursor.kind !== kind || parsedCursor.id !== scopeId || parsedCursor.depth !== scopeDepth)) {
+  if (parsedCursor !== undefined && (parsedCursor.kind !== kind || parsedCursor.id !== scopeId
+    || parsedCursor.depth !== scopeDepth || parsedCursor.includeKeyword !== includeKeyword)) {
     throw new Error('tool-memory-graph: invalid graph cursor for this query')
   }
   const { loaded, snapshotId, verify } = await loadStableNotes(root, resolved, onSkip)
@@ -699,14 +719,14 @@ async function pageGraph(
   }
   const maxPairs = Math.floor(resolved.pageScanEdgesLimit / 2)
   const graph = id === undefined
-    ? await buildGraph(root, resolved, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, onSkip, loaded, maxPairs)
-    : await buildSubgraph(root, resolved, id, depth, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, onSkip, loaded, maxPairs)
+    ? await buildGraph(root, resolved, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, includeKeyword, onSkip, loaded, maxPairs)
+    : await buildSubgraph(root, resolved, id, depth, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, includeKeyword, onSkip, loaded, maxPairs)
   if (graph.edgesTotal > resolved.pageScanEdgesLimit) {
     throw new Error(`tool-memory-graph: graph page scan exceeds pageScanEdgesLimit (${resolved.pageScanEdgesLimit})`)
   }
   const nodes = graph.nodes
   const edges = [...graph.edges].sort(compareEdges)
-  const hash = createHash('sha256').update(snapshotId).update(JSON.stringify([scopeId, scopeDepth]))
+  const hash = createHash('sha256').update(snapshotId).update(JSON.stringify([scopeId, scopeDepth, includeKeyword]))
   for (const node of nodes) hash.update(JSON.stringify(node))
   for (const edge of edges) hash.update(JSON.stringify(edge))
   const graphSnapshot = hash.digest('hex')
@@ -724,7 +744,7 @@ async function pageGraph(
   const items = all.slice(offset, offset + appliedSize)
   const nextOffset = offset + items.length
   const nextCursor = nextOffset < all.length
-    ? Buffer.from(JSON.stringify({ v: 1, kind, id: scopeId, depth: scopeDepth, offset: nextOffset, snapshotId: graphSnapshot } satisfies GraphCursor)).toString('base64url')
+    ? Buffer.from(JSON.stringify({ v: 1, kind, id: scopeId, depth: scopeDepth, includeKeyword, offset: nextOffset, snapshotId: graphSnapshot } satisfies GraphCursor)).toString('base64url')
     : null
   return {
     kind, nodes: kind === 'nodes' ? items : [], edges: kind === 'edges' ? items : [],
@@ -780,6 +800,10 @@ export function apply(ctx: Context, config: Config): void {
         type: 'integer',
         description: 'Optional edge result cap, clamped to configured maxEdgesLimit; the applied cap is returned as effectiveMaxEdges.',
       },
+      includeKeyword: {
+        type: 'boolean',
+        description: 'Include derived keyword edges. Defaults to the configured keywordEdges; false returns explicit [[link]] edges only and traverses links only.',
+      },
     },
     output: {
       schema: { type: 'json' },
@@ -797,9 +821,10 @@ export function apply(ctx: Context, config: Config): void {
       const maxNodes = Math.min(requestedNodes, resolved.maxNodesLimit)
       const maxEdges = Math.min(requestedEdges, resolved.maxEdgesLimit)
       const onSkip = skipLogger(ctx, vaultRoot)
+      const includeKeyword = args.includeKeyword ?? resolved.keywordEdges
       const graph = args.id === undefined
-        ? await buildGraph(vaultRoot, resolved, maxNodes, maxEdges, onSkip)
-        : await buildSubgraph(vaultRoot, resolved, args.id, depth, maxNodes, maxEdges, onSkip)
+        ? await buildGraph(vaultRoot, resolved, maxNodes, maxEdges, includeKeyword, onSkip)
+        : await buildSubgraph(vaultRoot, resolved, args.id, depth, maxNodes, maxEdges, includeKeyword, onSkip)
       return graph as unknown as JsonValue
     },
   })))
@@ -826,6 +851,7 @@ export function apply(ctx: Context, config: Config): void {
       id: { type: 'string', description: 'Optional vault-relative center id; must match on every cursor request.' },
       depth: { type: 'integer', description: 'Optional subgraph depth; must match on every cursor request.' },
       pageSize: { type: 'integer', description: 'Optional page size (default 100), clamped to pageSizeLimit.' },
+      includeKeyword: { type: 'boolean', description: 'Include derived keyword edges. Defaults to the configured keywordEdges and must match on every cursor request.' },
       cursor: { type: 'string', description: 'Opaque nextCursor returned by the preceding page.' },
     },
     output: {
@@ -840,7 +866,7 @@ export function apply(ctx: Context, config: Config): void {
       assertPositiveInteger('pageSize', requestedSize)
       return await pageGraph(
         root, resolved, args.kind, args.id, Math.min(requestedDepth, resolved.maxDepthLimit),
-        requestedSize, args.cursor, skipLogger(ctx, root),
+        requestedSize, args.cursor, args.includeKeyword ?? resolved.keywordEdges, skipLogger(ctx, root),
       ) as unknown as JsonValue
     },
   })))

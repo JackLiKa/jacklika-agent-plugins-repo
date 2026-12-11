@@ -982,7 +982,87 @@ describe('memory-curator real Loader composition through cordis.yml', () => {
     await expect(readFile(join(notes, 'fresh.md'), 'utf8')).resolves.toContain('Recent')
   })
 
-  it('refuses stale compaction without maxAgeDays', async () => {
+  it('asks the graph for explicit links only when computing stale candidates', async () => {
+    const vault = await vaultDir()
+    const notes = join(vault, 'shared', 'notes')
+    await mkdir(notes, { recursive: true })
+    await writeFile(join(notes, 'old.md'), '# Old note\n\nAncient unlinked.\n')
+    const old = new Date(Date.now() - 120 * 86_400_000)
+    await utimes(join(notes, 'old.md'), old, old)
+    const ctx = await boot(vault, undefined, [], false, false, true)
+
+    const execute = ctx.tools.execute.bind(ctx.tools)
+    const graphCalls: Record<string, unknown>[] = []
+    const spy = vi.spyOn(ctx.tools, 'execute').mockImplementation(async (input: any) => {
+      const calls = input !== null && typeof input === 'object' && Array.isArray(input.calls) ? input.calls : [input]
+      for (const call of calls) {
+        if (call?.name === 'wiki_graph') {
+          graphCalls.push(typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments)
+        }
+      }
+      return execute(input)
+    })
+    try {
+      const result = await ctx.tools.execute({
+        signal: new AbortController().signal,
+        callId: ToolCallId('stale-links-only'),
+        name: 'memory_compact',
+        arguments: { scope: 'stale', maxAgeDays: 30, dryRun: true },
+        agent: agent('agent-1', vault),
+      })
+      expect(result.isError).toBe(false)
+    } finally {
+      spy.mockRestore()
+    }
+    // The stale pass must not pull derived keyword edges: on a real vault they
+    // dwarf the explicit links and the nested JSON arrives truncated.
+    expect(graphCalls).toHaveLength(1)
+    expect(graphCalls[0]).toMatchObject({ includeKeyword: false })
+  })
+
+  it('consolidates old notes through supersedes and archives them after the write', async () => {
+    const vault = await vaultDir()
+    const ctx = await boot(vault)
+
+    const first = await capture(ctx, 'supersede-first', 'Report one', 'First old report body.', 'agent-1', vault)
+    const second = await capture(ctx, 'supersede-second', 'Report two', 'Second old report body.', 'agent-1', vault)
+    const firstOut = JSON.parse(resultText(first)) as { id: string }
+    const secondOut = JSON.parse(resultText(second)) as { id: string }
+
+    const merged = await capture(ctx, 'supersede-merge', 'Consolidated report', 'One canonical report body.', 'agent-1', vault, {
+      supersedes: [firstOut.id, secondOut.id],
+    })
+    expect(merged.isError).toBe(false)
+    if (merged.isError) throw new Error('expected consolidating capture success')
+    const out = JSON.parse(resultText(merged)) as { written: boolean; id: string; superseded: string[] }
+    expect(out.written).toBe(true)
+    expect(out.superseded.sort()).toEqual([firstOut.id, secondOut.id].sort())
+
+    const note = await readNote(ctx, 'supersede-read', out.id, 'agent-1', vault)
+    const { frontmatter } = JSON.parse(resultText(note)) as { frontmatter: Record<string, unknown> }
+    expect(frontmatter.supersedes).toEqual([firstOut.id, secondOut.id])
+
+    for (const id of [firstOut.id, secondOut.id]) {
+      await expect(readFile(join(vault, id), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(readFile(join(vault, 'archive', id), 'utf8')).resolves.toContain('old report body')
+    }
+  })
+
+  it('refuses a capture whose supersedes target is missing and writes nothing', async () => {
+    const vault = await vaultDir()
+    const ctx = await boot(vault)
+    const result = await capture(ctx, 'supersede-missing', 'Would be canonical', 'Body.', 'agent-1', vault, {
+      supersedes: ['shared/notes/does-not-exist.md'],
+    })
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected structured refusal')
+    const out = JSON.parse(resultText(result)) as { written: boolean; missingSupersedes: string[] }
+    expect(out.written).toBe(false)
+    expect(out.missingSupersedes).toEqual(['shared/notes/does-not-exist.md'])
+    await expect(readFile(join(vault, 'shared', 'notes', 'would-be-canonical.md'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('refuses stale compaction without maxAgeDays' , async () => {
     const vault = await vaultDir()
     const ctx = await boot(vault)
     const result = await ctx.tools.execute({

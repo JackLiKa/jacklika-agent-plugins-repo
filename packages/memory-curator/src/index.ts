@@ -384,9 +384,11 @@ function overwriteFrontmatter(
   now: string,
   provenance: ProvenanceFields,
   category?: string,
+  supersedes?: string[],
 ): Record<string, unknown> {
   const frontmatter: Record<string, unknown> = { ...existing?.frontmatter, title, tags, ...provenance }
   if (category !== undefined) frontmatter.category = category
+  if (supersedes !== undefined && supersedes.length > 0) frontmatter.supersedes = supersedes
   const created = existing?.frontmatter.created
   frontmatter.created = typeof created === 'string' && created !== '' ? created : now
   if (existing !== undefined) frontmatter.updated = now
@@ -506,6 +508,11 @@ export function apply(ctx: Context, config: Config): void {
         type: 'string',
         description: 'Optional category directory for a shared capture without an explicit id (one path segment, e.g. "audit"). An explicit id wins. When omitted, configured categories route the note by matching its tags.',
       },
+      supersedes: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Optional vault-relative ids this capture replaces. Each listed note must exist; after the new note commits they are archived with memory_forget, and the new note records them in frontmatter as `supersedes`. Use it to consolidate several old reports into one canonical note instead of leaving duplicates behind.',
+      },
       tags: {
         type: 'array',
         items: { type: 'string' },
@@ -561,6 +568,20 @@ export function apply(ctx: Context, config: Config): void {
       const requireExisting = args.requireExisting === true
       const explicitId = typeof args.id === 'string' && args.id !== ''
       const mode = args.mode ?? (requireExisting ? 'overwrite' : 'append')
+
+      // Consolidation targets are validated before the write so a typo refuses
+      // the capture instead of leaving a new note that supersedes nothing.
+      const supersedes = Array.isArray(args.supersedes)
+        ? [...new Set(args.supersedes.map(String).map(ensureMdExtension).filter(id => id !== ''))]
+        : []
+      for (const supersededId of supersedes) {
+        if (!isSafeNoteId(supersededId)) {
+          throw new Error(`memory-curator: invalid supersedes id ${JSON.stringify(supersededId)}: ids must be vault-relative paths without '..', '.', backslashes, leading slashes, or drive letters`)
+        }
+      }
+      if (supersedes.includes(targetId)) {
+        throw new Error(`memory-curator: a capture cannot supersede its own target id ${JSON.stringify(targetId)}`)
+      }
 
       const [titleSearch, targetNote] = await Promise.all([
         callTool<SearchPage>(ctx, exec, 'wiki_search', { query: args.title, exactTitle: args.title }),
@@ -649,6 +670,21 @@ export function apply(ctx: Context, config: Config): void {
       // and create new notes. Overwrites carry the read version to wiki_write
       // so an intervening change is refused rather than silently replaced.
       // Append remains available when the caller requests additive material.
+      const supersedeVersions = new Map<string, string>()
+      for (const supersededId of supersedes) {
+        const note = await readFrontmatter(ctx, exec, supersededId)
+        if (note === undefined) {
+          return {
+            written: false,
+            id: targetId,
+            conflict: conflictExists,
+            reason: `supersedes target does not exist: ${supersededId}`,
+            missingSupersedes: [supersededId],
+          } as unknown as JsonValue
+        }
+        supersedeVersions.set(supersededId, note.version)
+      }
+
       const exists = requireExisting ? targetNote !== undefined : conflictExists
       const appending = exists && mode === 'append'
       // A conflict can redirect the capture to an existing note elsewhere in
@@ -658,7 +694,7 @@ export function apply(ctx: Context, config: Config): void {
       const writeMode: 'append' | 'overwrite' = appending ? 'append' : 'overwrite'
       const provenance = pickProvenance(args as Record<string, unknown>)
       ctx.logger?.debug(`memory-curator: capture target=${finalId} conflicts=${conflicts.length} writeMode=${writeMode} requireExisting=${requireExisting}`)
-      const overwrite = appending ? undefined : overwriteFrontmatter(selectedNote, args.title, tags, now, provenance, appliedCategory)
+      const overwrite = appending ? undefined : overwriteFrontmatter(selectedNote, args.title, tags, now, provenance, appliedCategory, supersedes)
       const headingPrefix = /^#\s/.test(args.summary.trimStart()) ? '' : `# ${args.title}\n\n`
       const content = appending
         ? appendContent
@@ -682,6 +718,24 @@ export function apply(ctx: Context, config: Config): void {
         version: writeResult.version,
       }
       if (appliedCategory !== undefined) response.category = appliedCategory
+      if (supersedes.length > 0) {
+        const archived: string[] = []
+        const supersedeErrors: string[] = []
+        for (const supersededId of supersedes) {
+          try {
+            const result = await callTool<{ forgotten: boolean; archivedTo?: string }>(ctx, exec, 'memory_forget', {
+              id: supersededId,
+              baseVersion: supersedeVersions.get(supersededId),
+            })
+            if (result.forgotten) archived.push(supersededId)
+            else supersedeErrors.push(`${supersededId}: not forgotten`)
+          } catch (error) {
+            supersedeErrors.push(`${supersededId}: ${(error as Error).message}`)
+          }
+        }
+        response.superseded = archived
+        if (supersedeErrors.length > 0) response.supersedeErrors = supersedeErrors
+      }
       if (typeof writeResult.created === 'string' && writeResult.created !== '') response.created = writeResult.created
       if (typeof writeResult.updated === 'string' && writeResult.updated !== '') response.updated = writeResult.updated
       if (typeof writeResult.committed === 'boolean') response.committed = writeResult.committed
@@ -765,15 +819,20 @@ export function apply(ctx: Context, config: Config): void {
         if (days === undefined) {
           return { compacted: false, reason: "scope 'stale' requires maxAgeDays > 0" } as unknown as JsonValue
         }
+        // Keyword edges are noise for this pass and can push the response past
+        // the harness's tool-result limit: on a vault with shared vocabulary the
+        // derived edges dwarf the explicit links and the nested JSON arrives
+        // truncated. Only explicit `[[link]]` edges decide inbound references.
         const graph = await callTool<{
           nodes: { id: string }[]
           edges: { from: string; to: string; type?: string }[]
           truncated: boolean
-        }>(ctx, exec, 'wiki_graph', { maxNodes: 2000, maxEdges: 20000 })
+          edgesTruncated?: boolean
+        }>(ctx, exec, 'wiki_graph', { maxNodes: 2000, maxEdges: 20000, includeKeyword: false })
         // A capped view cannot prove "no inbound links" — archiving on a
         // partial graph would hide notes that are actually referenced.
-        if (graph.truncated) {
-          return { compacted: false, reason: 'vault graph exceeds the node cap; stale compaction refuses a partial view' } as unknown as JsonValue
+        if (graph.truncated || graph.edgesTruncated === true) {
+          return { compacted: false, reason: 'vault graph exceeds the node or edge cap; stale compaction refuses a partial view' } as unknown as JsonValue
         }
         const inbound = new Set<string>()
         for (const edge of graph.edges) {
