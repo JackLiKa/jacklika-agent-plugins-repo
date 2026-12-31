@@ -31,7 +31,7 @@
       config:
         vaultRoot: '.plugins/memory'
         bundleName: '@jacklika/dsh-memory'
-        bundleVersion: '0.1.7-rc.44'
+        bundleVersion: '0.1.7-rc.45'
         extensions: ['.md']
         maxLinkDepth: 1
         maxSearchResults: 20

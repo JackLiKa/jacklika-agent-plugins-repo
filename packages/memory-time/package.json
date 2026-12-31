@@ -1,7 +1,7 @@
 {
   "name": "@jacklika/dsh-memory-time",
   "description": "Shared timestamp formatting for the dsh-memory suite. Emits ISO-like local timestamps with an explicit offset, defaulting to Asia/Shanghai and configurable via DSH_MEMORY_TIMEZONE.",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "publishConfig": {
     "access": "public"
   },

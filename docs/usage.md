@@ -9,7 +9,7 @@ Full tool and configuration reference: [reference.md](reference.md).
 The suite is published on npm under the `@jacklika` scope. Install the Bundle into an existing or new Profile:
 
 ```sh
-dsh plugin --profile memory add @jacklika/dsh-memory@0.1.7-rc.44
+dsh plugin --profile memory add @jacklika/dsh-memory@0.1.7-rc.45
 ```
 
 The Bundle carries all seven member packages as runtime dependencies. Do not install them one by one. Keep `@deepseek-ai/dsh-base` before the memory Bundle and add an application layer such as `@deepseek-ai/dsh-headless` or `@deepseek-ai/dsh-web-app`. Inspect the effective order with:

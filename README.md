@@ -32,6 +32,7 @@ See the [complete package index](docs/README.md#package-index) for each package�
 
 ## Recent releases
 
+- **0.1.7-rc.45** — default tool surface is layered: 12 tools by default, management tools behind `advancedTools`, sparse keyword-graph defaults, `DSH_MEMORY_VAULT`/`DSH_MEMORY_TIMEZONE`, and DSH/MCP conformance coverage. Also includes the queue, namespace, and commit-subject hardening from this cycle.
 - **0.1.7-rc.44** — `memory_forget` now commits archive moves of notes that were never tracked by git: the old path matches no index entry after the move, so the archive copy stayed uncommitted while the tool reported failure. Also includes rc.43's governance work.
 - **0.1.7-rc.43** — two-tier memory governance (`docs/governance.md`) plus the levers it needs: `wiki_graph`/`wiki_graph_page` accept `includeKeyword` (defaulted by `keywordEdges`), `memory_compact(scope: "stale")` reads explicit links only, and `memory_capture` accepts `supersedes: [ids]` to consolidate duplicate notes into one canonical note.
 - **0.1.7-rc.42** — verified on DeepSeek Harness `0.2.2-rc.5`. The nested-dispatch tools detect the 0.2.2 batch `ctx.tools.execute` contract by its `setExecutor` method, so one build still runs on the 0.1.7/0.2.0 lines; 0.2.2 compositions must also mount a tool executor (`-native` or `-ptc`). Peer window: `>=0.1.7-rc.1 <0.3.0-0 || >=0.2.0-rc.1 <0.3.0-0 || >=0.2.2-rc.1 <0.3.0-0`, Cordis `>=4.0.4 <4.2.0-0`.
@@ -70,7 +71,7 @@ The default Bundle exposes 12 tools: the core filesystem read/write/history tool
 The formal entry is the Bundle package, not the monorepo root:
 
 ```sh
-dsh plugin --profile memory add @jacklika/dsh-memory@0.1.7-rc.44
+dsh plugin --profile memory add @jacklika/dsh-memory@0.1.7-rc.45
 dsh --profile memory --dump-config
 ```
 

@@ -1,7 +1,7 @@
 {
   "name": "@jacklika/dsh-llm-qoder",
   "description": "Qoder CLI as a dsh LLM provider: mounts the `qoder` and `qoder-byok` routes over the local qodercli login, with live model discovery, warm inner sessions, image input, and provider cache-bucket reporting.",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "publishConfig": {
     "access": "public"
   },
