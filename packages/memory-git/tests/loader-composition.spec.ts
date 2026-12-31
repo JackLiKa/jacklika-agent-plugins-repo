@@ -141,11 +141,15 @@ describe('memory-git real Loader composition through cordis.yml', () => {
       const firstMessage = await execFileAsync('git', ['-C', vault, 'log', '-1', '--format=%B'])
       expect(firstMessage.stdout.trim().split(/\r?\n/)).toHaveLength(1)
 
-      const id = 'shared/notes/line\nInjected-Header: id.md'
-      const second = await write(ctx, 'w2', id)
-      expect(second.isError).toBe(false)
-      const secondMessage = await execFileAsync('git', ['-C', vault, 'log', '-1', '--format=%B'])
-      expect(secondMessage.stdout.trim().split(/\r?\n/)).toHaveLength(1)
+      // Windows forbids control characters in filenames, so exercise the
+      // note-id side of the subject fold on POSIX only.
+      if (process.platform !== 'win32') {
+        const id = 'shared/notes/line\nInjected-Header: id.md'
+        const second = await write(ctx, 'w2', id)
+        expect(second.isError).toBe(false)
+        const secondMessage = await execFileAsync('git', ['-C', vault, 'log', '-1', '--format=%B'])
+        expect(secondMessage.stdout.trim().split(/\r?\n/)).toHaveLength(1)
+      }
     } finally {
       await rm(vault, { recursive: true, force: true })
     }
