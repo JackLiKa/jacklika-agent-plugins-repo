@@ -40,7 +40,7 @@ Keep the Bundle after `dsh-base` and include an application layer such as `dsh-h
     model: nomic-embed-text
 ```
 
-The Bundle patch sets the vault to `<session cwd>/.plugins/memory/`; override `vaultRoot` on `tool-memory-filesystem`, `memory-queue`, `memory-git`, and `tool-memory-graph` from the profile patch if you prefer a different location.
+The Bundle patch sets the vault to `<session cwd>/.plugins/memory/`; override `vaultRoot` on `tool-memory-filesystem`, `memory-queue`, `memory-git`, and `tool-memory-graph` from the profile patch if you prefer a different location. `DSH_MEMORY_VAULT` overrides this default for every memory row at once, which is the simplest cross-project or shared-vault deployment. `DSH_MEMORY_TIMEZONE` sets the IANA zone for generated timestamps; the default is Asia/Shanghai.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
@@ -50,14 +50,16 @@ The bundle's substance is `cordis.patch.yml`, declared by the `dsh.bundle.patch`
 1. `memory-scope` rewrites private `wiki_write` ids into `agents/<agent key>/` namespaces so agents cannot collide by construction; `shared/` prefixes pass through.
 2. `memory-queue` serializes surviving same-lane writes with an `mkdir` lock and heartbeat-counter liveness, so separate processes cannot interleave.
 3. `memory-git` commits `shared/` and `agents/` writes, restores, and archive moves inside the lock; `nestedRepo: 'init'` keeps vault history in the vault's own `.git`, never the enclosing project repo.
-4. `tool-memory-filesystem` owns the vault: the read-only `memory_runtime_info` identity/write preflight, `wiki_read`, `wiki_search`, `wiki_index` grouped directory/tag index, `wiki_write`, atomic publication, optional `baseVersion` conflict detection, `wiki_history`, and `wiki_restore`.
-5. `tool-memory-graph` adds `wiki_graph` queries, a read-only `wiki_graph_audit` for archive exclusion, and bounded snapshot-validated `wiki_graph_page` traversal. Derived keyword edges can be turned off per call (`includeKeyword`) or by the `keywordEdges` config, and `keywordMaxDocFraction`/`keywordEdgeTopK` sparsify them when they stay on.
-6. `memory-curator` registers `memory_recall`, `memory_capture`, `memory_correct`, `memory_forget`, and `memory_compact`; auto-capture notes are hidden from `memory_recall` and can be aged out by `memory_compact`. Configuring curator `categories` routes captures into `<notesDir>/<category>/` by tag so a large `shared/notes/` stays browsable, and `memory_capture` accepts an explicit `category` for one call.
+4. `tool-memory-filesystem` owns the vault: the read-only `memory_runtime_info` identity/write preflight, `wiki_read`, `wiki_search`, `wiki_write`, atomic publication, optional `baseVersion` conflict detection, `wiki_history`, `wiki_restore`, and `memory_forget`. The management index `wiki_index` is registered only with `advancedTools: true`.
+5. `tool-memory-graph` adds `wiki_graph` queries. `wiki_graph_audit` and snapshot-validated `wiki_graph_page` are management tools behind `advancedTools: true`. The Bundle keeps keyword edges available but ships sparse defaults (`keywordMaxDocFraction: 0.5`, `keywordEdgeTopK: 8`); per-call `includeKeyword` still controls traversal.
+6. `memory-curator` registers `memory_recall`, `memory_capture`, `memory_correct`, and `memory_compact`; auto-capture notes are hidden from `memory_recall` and can be aged out by `memory_compact`. Configuring curator `categories` routes captures into `<notesDir>/<category>/` by tag so a large `shared/notes/` stays browsable, and `memory_capture` accepts an explicit `category` for one call.
 7. Frontmatter `expires` is exposed as an `expired` flag on reads and search hits; expired notes are not deleted automatically.
 8. `wiki_search` reports `fused` and `semantic` so callers can tell when a semantic ranking was fused; failures fall back to the lexical ranking unchanged.
 9. `memory_capture` and `memory_correct` accept optional `source_session`, `commit`, and `verified` provenance fields.
 
-`tool-memory-vector` ships disabled because it requires an external embeddings endpoint. All git commits are local; nothing pushes.
+`tool-memory-vector` ships disabled because it requires an external embeddings endpoint. It adds one tool when enabled. All git commits are local; nothing pushes.
+
+The default model surface is 12 tools: seven core filesystem tools, four curator tools, plus `wiki_graph`. Enabling `advancedTools` on the filesystem and graph rows restores `wiki_index`, `wiki_graph_audit`, and `wiki_graph_page` (15 tools) without removing any capability.
 
 <a id="model-experience"></a>
 ## Model Experience

@@ -1,5 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { formatBeijingTime } from '../src/index.ts'
+
+let savedTimeZone: string | undefined
+
+beforeEach(() => {
+  savedTimeZone = process.env.DSH_MEMORY_TIMEZONE
+  delete process.env.DSH_MEMORY_TIMEZONE
+})
+
+afterEach(() => {
+  if (savedTimeZone === undefined) delete process.env.DSH_MEMORY_TIMEZONE
+  else process.env.DSH_MEMORY_TIMEZONE = savedTimeZone
+})
 
 describe('formatBeijingTime', () => {
   it('converts a UTC instant into Asia/Shanghai wall-clock time with an explicit +08:00 offset', () => {
@@ -41,5 +53,27 @@ describe('formatBeijingTime', () => {
       const parsed = new Date(formatBeijingTime(date))
       expect(parsed.getTime()).toBe(Math.floor(date.getTime() / 1000) * 1000)
     }
+  })
+})
+
+describe('DSH_MEMORY_TIMEZONE', () => {
+  it('renders a winter offset for a configured IANA zone', () => {
+    process.env.DSH_MEMORY_TIMEZONE = 'America/New_York'
+    expect(formatBeijingTime(new Date('2026-01-15T12:00:00Z'))).toBe('2026-01-15T07:00:00-05:00')
+  })
+
+  it('follows daylight-saving transitions for the configured zone', () => {
+    process.env.DSH_MEMORY_TIMEZONE = 'America/New_York'
+    expect(formatBeijingTime(new Date('2026-07-15T12:00:00Z'))).toBe('2026-07-15T08:00:00-04:00')
+  })
+
+  it('renders UTC with a zero offset', () => {
+    process.env.DSH_MEMORY_TIMEZONE = 'UTC'
+    expect(formatBeijingTime(new Date('2026-07-15T12:00:00Z'))).toBe('2026-07-15T12:00:00+00:00')
+  })
+
+  it('rejects an invalid IANA zone with a clear error', () => {
+    process.env.DSH_MEMORY_TIMEZONE = 'Not/AZone'
+    expect(() => formatBeijingTime(new Date())).toThrow(/DSH_MEMORY_TIMEZONE is not a valid IANA time zone/)
   })
 })

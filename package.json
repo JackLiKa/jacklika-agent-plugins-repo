@@ -23,7 +23,8 @@
     "test:pack": "pnpm build && node scripts/verify-pack.mjs",
     "test:profile": "pnpm build && node scripts/verify-profile-install.mjs",
     "test:multiprocess": "pnpm build && node scripts/verify-multiprocess.mjs",
-    "bench:vault": "pnpm build && node scripts/bench-vault.mjs"
+    "bench:vault": "pnpm build && node scripts/bench-vault.mjs",
+    "bench:tools": "pnpm build && node packages/memory/scripts/bench-tool-surface.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.1.0",

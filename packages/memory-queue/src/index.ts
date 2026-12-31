@@ -48,7 +48,7 @@ export interface Config {
    * different notes run in parallel). Empty string keeps one global lane.
    */
   laneArgument?: string
-  /** A lock directory unrefreshed for this long counts as abandoned and is reclaimed. */
+  /** A lock directory unrefreshed for this long becomes eligible for stale-lock reclaim. */
   lockStaleMs?: number
   /** Interval at which the holder refreshes the lock directory mtime. */
   lockHeartbeatMs?: number
@@ -56,6 +56,12 @@ export interface Config {
   lockTimeoutMs?: number
   /** Delay between lock acquisition attempts. */
   lockRetryMs?: number
+  /**
+   * Reclaim a stale lock whose owner record names another host. That owner's
+   * PID cannot be checked locally, so the default refuses automatic reclaim
+   * and lets the wait time out; operators who accept the risk can opt in.
+   */
+  reclaimForeignLocks?: boolean
 }
 
 /** Schemastery configuration for the memory queue consumer. */
@@ -68,6 +74,7 @@ export const Config: z<Config> = z.object({
   lockHeartbeatMs: z.number().default(2000),
   lockTimeoutMs: z.number().default(30000),
   lockRetryMs: z.number().default(100),
+  reclaimForeignLocks: z.boolean().default(false),
 })
 
 /** The shape after schemastery applied the defaults. */
@@ -115,25 +122,34 @@ async function readOwner(path: string): Promise<LockOwner | undefined> {
   }
 }
 
-function processIsAlive(owner: LockOwner | undefined): boolean {
-  if (owner === undefined || owner.hostname !== hostname()) return false
+type OwnerLiveness = 'alive' | 'dead' | 'unverifiable'
+
+/**
+ * Classify a lock owner. A PID from another host cannot be probed from this
+ * process, so it is neither alive nor dead: the safe answer is "unverifiable".
+ */
+function ownerLiveness(owner: LockOwner | undefined): OwnerLiveness {
+  if (owner === undefined) return 'dead'
+  if (owner.hostname !== hostname()) return 'unverifiable'
   try {
     process.kill(owner.pid, 0)
-    return true
+    return 'alive'
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
+    return (error as NodeJS.ErrnoException).code === 'EPERM' ? 'alive' : 'dead'
   }
 }
 
 /**
- * Acquire the vault's lock directory, waiting for foreign holders and
- * reclaiming locks whose heartbeat stopped. The holder writes an incrementing
- * counter to `<lock>/heartbeat` every `lockHeartbeatMs`; a waiter declares a
+ * Acquire the vault's lock directory, waiting for holders and reclaiming
+ * locks whose owner is verifiably dead or has no owner record. The holder
+ * writes an incrementing counter to `<lock>/heartbeat` every `lockHeartbeatMs`; a waiter declares a
  * lock stale only when the observed liveness token fails to change across
  * `lockStaleMs` of its own local clock, so cross-machine clock skew and mtime
- * coherence never affect liveness. Locks without a heartbeat file (foreign
- * writers, older versions) are observed through directory mtime changes under
- * the same local-clock rule.
+ * coherence never affect liveness. Locks without a heartbeat file (legacy or
+ * hand-made) are observed through directory mtime changes under the same
+ * local-clock rule. A same-host owner is reclaimed only after its PID is proven
+ * dead; a foreign-host owner is left for the timeout unless
+ * `reclaimForeignLocks` explicitly accepts that its PID cannot be checked here.
  * @param lockPath - absolute path of the lock directory.
  * @param resolved - applied plugin configuration.
  * @param signal - caller signal; an aborted caller fails instead of waiting.
@@ -150,6 +166,7 @@ async function acquireLock(
   const deadline = Date.now() + resolved.lockTimeoutMs
   let lastObserved: string | undefined
   let lastChangeAt = Date.now()
+  let warnedUnverifiable = false
   for (;;) {
     signal.throwIfAborted()
     try {
@@ -199,7 +216,10 @@ async function acquireLock(
         lastChangeAt = Date.now()
       } else if (Date.now() - lastChangeAt > resolved.lockStaleMs) {
         const owner = await readOwner(ownerPath)
-        if (!processIsAlive(owner)) {
+        const liveness = ownerLiveness(owner)
+        const reclaim = liveness === 'dead'
+          || (liveness === 'unverifiable' && resolved.reclaimForeignLocks)
+        if (reclaim) {
           logger?.warn(`memory-queue: reclaiming stale lock ${lockPath} (no heartbeat for ${Date.now() - lastChangeAt}ms, owner=${owner?.pid ?? 'unknown'}@${owner?.hostname ?? 'unknown'})`)
           const tombstone = `${lockPath}.stale-${randomUUID()}`
           try {
@@ -209,6 +229,14 @@ async function acquireLock(
             if (!['ENOENT', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
           }
           continue
+        }
+        if (!warnedUnverifiable && liveness === 'unverifiable') {
+          warnedUnverifiable = true
+          logger?.warn(
+            `memory-queue: refusing to reclaim lock ${lockPath}: owner `
+            + `${owner?.pid ?? 'unknown'}@${owner?.hostname ?? 'unknown'} is on another host; `
+            + 'set reclaimForeignLocks: true to allow stale-lock reclaim without PID liveness',
+          )
         }
         lastChangeAt = Date.now()
       }

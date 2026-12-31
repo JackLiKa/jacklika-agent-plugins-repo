@@ -6,16 +6,16 @@ DeepSeek Harness plugin suite: the memory vault chain plus future plugin packs. 
 
 | Package | Role |
 |---|---|
-| `@jacklika/dsh-tool-memory-filesystem` | `memory_runtime_info` / `wiki_read` / `wiki_search` / `wiki_index` / `wiki_write` / `wiki_history` / `wiki_restore` tools over an Obsidian-compatible Markdown vault |
+| `@jacklika/dsh-tool-memory-filesystem` | `memory_runtime_info` / `wiki_read` / `wiki_search` / `wiki_write` / `wiki_history` / `wiki_restore` / `memory_forget` tools over an Obsidian-compatible Markdown vault; `wiki_index` is behind `advancedTools` |
 | `@jacklika/dsh-tool-memory-graph` | `wiki_graph` link-graph queries over the vault |
 | `@jacklika/dsh-tool-memory-vector` | `wiki_semantic_search` embedding search (needs an OpenAI-compatible endpoint) |
 | `@jacklika/dsh-memory-scope` | Rewrites `wiki_write` ids into per-agent `agents/<key>/` namespaces |
 | `@jacklika/dsh-memory-queue` | Serializes writes with a cross-process `mkdir` lock |
 | `@jacklika/dsh-memory-git` | Commits `shared/` writes to the vault's own git repo |
-| `@jacklika/dsh-memory-curator` | `memory_recall` / `memory_capture` / `memory_correct` / `memory_forget` / `memory_compact`, with tag-driven category routing |
+| `@jacklika/dsh-memory-curator` | `memory_recall` / `memory_capture` / `memory_correct` / `memory_compact`, with tag-driven category routing |
 | `@jacklika/dsh-memory-anchor` | Per-turn auto-capture notes driven by the session event feed |
 | `@jacklika/dsh-memory` | Profile bundle mounting the whole chain in waterfall order |
-| `@jacklika/dsh-memory-mcp` | Zero-dependency MCP stdio server exposing the vault to any MCP client (single-writer semantics) |
+| `@jacklika/dsh-memory-mcp` | Standalone MCP stdio server exposing the vault to any MCP client (single-writer semantics) |
 | `@jacklika/dsh-memory-time` | Shared Vault timestamp formatter |
 | `@jacklika/dsh-todo-anchor` | Optional session to-do anchoring |
 
@@ -61,6 +61,10 @@ The suite is designed as three complementary layers:
 
 All paths converge on one local Markdown vault; there is no network listener and no telemetry.
 
+## Default tool surface
+
+The default Bundle exposes 12 tools: the core filesystem read/write/history tools, four curator tools, and `wiki_graph`. Management tools (`wiki_index`, `wiki_graph_audit`, `wiki_graph_page`) are available through `advancedTools: true` on the filesystem or graph row; the Bundle keeps all of them, but does not spend model context on them by default. The Bundle also enables keyword graph edges with sparse defaults (`keywordMaxDocFraction: 0.5`, `keywordEdgeTopK: 8`). See [capability layers](docs/architecture.md#capability-layers) for the full default/opt-in map.
+
 ## Install
 
 The formal entry is the Bundle package, not the monorepo root:
@@ -81,6 +85,7 @@ pnpm test
 pnpm build
 pnpm test:pack
 pnpm test:profile
+pnpm bench:tools
 ```
 
 New plugins: add a directory under `packages/`, name it `@jacklika/dsh-<name>`, export `name`/`inject`/`Config`/`apply`, and register a `paths` alias in `tsconfig.base.json`.

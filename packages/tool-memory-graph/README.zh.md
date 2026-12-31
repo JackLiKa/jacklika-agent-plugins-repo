@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-tool-memory-graph` 让 agent 对 [`dsh-tool-memory-filesystem`](../tool-memory-filesystem/README.zh.md) 使用的 Markdown 仓库做只读图查询。模型可见 `wiki_graph`、精简的隔离检查工具 `wiki_graph_audit`，以及限量分页工具 `wiki_graph_page`。`wiki_graph` 返回两类来源推导的笔记节点和有向边：显式 Obsidian 风格 `[[link]]` 引用，以及笔记之间的关键词共现（frontmatter tags/title 与正文中的显著词）。因此它能暴露类似“B 与 C 都提到 `word1`”的隐式关联，且当某条笔记被重写、共同词消失时该关联自动消失；若重写后双方出现新的共词（如 `word2`），则自动建立以 `word2` 为标签的新关联。该包复用 filesystem 插件的仓库根解析与解析辅助函数，路径约束、frontmatter 处理和 `indexHiddenDirs` 策略完全一致，不引入第二套解析器。
+`dsh-tool-memory-graph` 让 agent 对 [`dsh-tool-memory-filesystem`](../tool-memory-filesystem/README.zh.md) 使用的 Markdown 仓库做只读图查询。默认模型工具面是 `wiki_graph`；设置 `advancedTools: true` 后才注册精简的隔离检查工具 `wiki_graph_audit` 与限量分页工具 `wiki_graph_page`。`wiki_graph` 返回两类来源推导的笔记节点和有向边：显式 Obsidian 风格 `[[link]]` 引用，以及笔记之间的关键词共现（frontmatter tags/title 与正文中的显著词）。因此它能暴露类似“B 与 C 都提到 `word1`”的隐式关联，且当某条笔记被重写、共同词消失时该关联自动消失；若重写后双方出现新的共词（如 `word2`），则自动建立以 `word2` 为标签的新关联。该包复用 filesystem 插件的仓库根解析与解析辅助函数，路径约束、frontmatter 处理和 `indexHiddenDirs` 策略完全一致，不引入第二套解析器。
 
 ## 目录
 
@@ -53,12 +53,13 @@ kind: "package-reference"
 | `keywordEdgeTopK` | `number` | `0` | 每个节点最多保留该数量的关键词边；一条边仅当两端都把它排进自己的前 K 时才保留（互近邻）。`0` 关闭剪枝（历史行为）。两个选项都不影响 `wiki_graph_audit`——审计始终检查未稀疏化的边集。 |
 | `keywordEdges` | `boolean` | `true` | 是否在 `wiki_graph` 与 `wiki_graph_page` 中包含派生关键词边。`false` 只保留显式 `[[link]]` 边，并且只沿链接遍历；这是结构审阅与维护 pass 的推荐模式，单次调用的 `includeKeyword` 可覆盖该默认值。 |
 | `subgraphEdgeScope` | `'full' \| 'frontier'` | `'full'` | 子图关键词边的来源。`'full'` 从全库边集过滤到返回节点（历史行为；开启 `keywordEdgeTopK` 时子图内的边可能被指向子图外的更强邻居挤掉）。`'frontier'` 仅在返回的 BFS 节点集内重算关键词边。两种模式下 BFS 节点发现完全相同。 |
+| `advancedTools` | `boolean` | `false` | 注册 `wiki_graph_audit` 与 `wiki_graph_page`。默认只注册 `wiki_graph`。 |
 
 ### 工具
 
 - `wiki_graph(id?, depth?, maxNodes?, maxEdges?, includeKeyword?)` —— 不传 `id` 返回全图，传入则返回 `depth` 跳内的子图。单次预算必须为正整数，并受 `maxNodesLimit`/`maxEdgesLimit` 硬上限钳制；返回 `effectiveMaxNodes`/`effectiveMaxEdges` 表示实际采用的预算。显式 link 边仅有 `from`/`to`（没有 `type`），关键词边携带 `type: 'keyword'`、`keywords`、`weight`。在既有 `truncated`、`edgesTruncated` 和可选生效 `depth` 之外，还返回 `nodesTotal`、`nodesReturned`、`edgesTotal`、`edgesReturned`、`edgesDropped`、`excludedDirs`。`nodesTotal` 是节点截断前的可达索引笔记数；`edgesTotal` 是**已返回节点之间**在边截断前的候选边数，保证 `edgesReturned + edgesDropped === edgesTotal`。若节点已截断，被裁节点相关的边不在该数内；只有两个截断标志均为 `false` 才可视为穷尽。`excludedDirs` 是配置的索引排除目录名，不是排除笔记数。以实际存在但被排除的笔记为中心会报 `note excluded by excludeDirs`，缺失笔记仍报 `note not found`。
-- `wiki_graph_audit()` —— 不返回图谱数组，直接检查完整索引。返回 `{ indexedNodes, checkedLinks, excludedDirsApplied, excludedNodesInIndex, excludedEdgeEndpoints, archiveNodesInIndex, archiveEdgeEndpoints, skippedEntries, scanStable, complete, archiveExcluded, snapshotId }`。在结果上限之前检查索引及链接候选；若被排除笔记误入索引，则检查其关键词边端点。`complete:false` 表示有不可读条目或初始扫描与核验扫描期间检测到变化，不能判 PASS。`archiveExcluded:true` 需要扫描完整、`archive` 排除策略生效且归档节点/边端点均为零。这是服务端检查，不依赖截断后的边列表。
-- `wiki_graph_page(kind, id?, depth?, pageSize?, includeKeyword?, cursor?)` —— 在完整图谱中分页 `kind:'nodes'` 或 `kind:'edges'`，不受 `wiki_graph` 的结果上限约束。默认每页 100 项，并受 `pageSizeLimit` 限制。返回 `{ kind, nodes, edges, total, offset, pageSize, nextCursor, snapshotId, excludedDirs }`；每页携带相同 **kind/id/depth** 与上一页的 `nextCursor`，直到返回 null。两轮扫描必须一致，且不能跳过不可读条目。cursor 含内容/图谱指纹和偏移；图谱变化时返回 `stale graph snapshot`，必须从第一页重启，不能静默漏项。节点排序为 id 或 BFS 距离，边沿用被截断 `wiki_graph` 的 link 优先/权重/id 比较器。每页都会重新建图，开销可能较高；超过 `pageScanNodesLimit`/`pageScanEdgesLimit` 则拒绝而非无限制导出。
+- `wiki_graph_audit()` —— 仅在 `advancedTools: true` 时注册。不返回图谱数组，直接检查完整索引。返回 `{ indexedNodes, checkedLinks, excludedDirsApplied, excludedNodesInIndex, excludedEdgeEndpoints, archiveNodesInIndex, archiveEdgeEndpoints, skippedEntries, scanStable, complete, archiveExcluded, snapshotId }`。在结果上限之前检查索引及链接候选；若被排除笔记误入索引，则检查其关键词边端点。`complete:false` 表示有不可读条目或初始扫描与核验扫描期间检测到变化，不能判 PASS。`archiveExcluded:true` 需要扫描完整、`archive` 排除策略生效且归档节点/边端点均为零。这是服务端检查，不依赖截断后的边列表。
+- `wiki_graph_page(kind, id?, depth?, pageSize?, includeKeyword?, cursor?)` —— 仅在 `advancedTools: true` 时注册。在完整图谱中分页 `kind:'nodes'` 或 `kind:'edges'`，不受 `wiki_graph` 的结果上限约束。默认每页 100 项，并受 `pageSizeLimit` 限制。返回 `{ kind, nodes, edges, total, offset, pageSize, nextCursor, snapshotId, excludedDirs }`；每页携带相同 **kind/id/depth** 与上一页的 `nextCursor`，直到返回 null。两轮扫描必须一致，且不能跳过不可读条目。cursor 含内容/图谱指纹和偏移；图谱变化时返回 `stale graph snapshot`，必须从第一页重启，不能静默漏项。节点排序为 id 或 BFS 距离，边沿用被截断 `wiki_graph` 的 link 优先/权重/id 比较器。每页都会重新建图，开销可能较高；超过 `pageScanNodesLimit`/`pageScanEdgesLimit` 则拒绝而非无限制导出。
 
 -----
 
@@ -76,7 +77,7 @@ kind: "package-reference"
 
 #### 模型可见内容
 
-模型看到生成的 `wiki_graph`、`wiki_graph_audit`、`wiki_graph_page` schema，三者均为只读；审计返回精简一致性结果，分页每次最多返回 `pageSizeLimit` 项。
+模型看到生成的 `wiki_graph` schema；启用 `advancedTools` 后才增加只读的 `wiki_graph_audit` 与 `wiki_graph_page` schema。审计返回精简一致性结果，分页每次最多返回 `pageSizeLimit` 项。
 
 ##### `wiki_graph` 的原文描述
 

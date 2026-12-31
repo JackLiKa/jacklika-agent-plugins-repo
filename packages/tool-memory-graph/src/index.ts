@@ -81,6 +81,12 @@ export interface Config {
    */
   keywordEdges?: boolean
   /**
+   * Expose the management tools `wiki_graph_audit` and `wiki_graph_page`.
+   * The default surface keeps only `wiki_graph`; these audit/paging tools are
+   * opt-in because they are not needed on the ordinary memory path.
+   */
+  advancedTools?: boolean
+  /**
    * Where `wiki_graph` subgraph keyword edges come from. `'full'` filters the
    * vault-wide keyword edge list down to the subgraph nodes — the historical
    * behavior, which can starve a subgraph when the global edge cap truncates
@@ -109,6 +115,7 @@ export const Config: z<Config> = z.object({
   keywordMaxDocFraction: z.number().min(0).max(1).default(1),
   keywordEdgeTopK: z.number().min(0).default(0),
   keywordEdges: z.boolean().default(true),
+  advancedTools: z.boolean().default(false),
   subgraphEdgeScope: z.union(['full', 'frontier']).default('full'),
 })
 
@@ -829,45 +836,48 @@ export function apply(ctx: Context, config: Config): void {
     },
   })))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
-    name: 'wiki_graph_audit',
-    description: 'Read-only vault-wide graph isolation audit without returning graph edges. Reports indexedNodes, checkedLinks, excludedDirsApplied, excludedNodesInIndex, excludedEdgeEndpoints, archiveNodesInIndex, archiveEdgeEndpoints, skippedEntries, scanStable, complete, archiveExcluded and snapshotId. complete is false if files were skipped or two scans differed; archiveExcluded is true only when complete and archive/ was actually excluded from the index and edge endpoints.',
-    parameters: {},
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-    },
-    async execute(_args, exec) {
-      const root = resolveMemoryVaultRoot(resolved.vaultRoot, exec)
-      return await auditGraph(root, resolved, skipLogger(ctx, root)) as unknown as JsonValue
-    },
-  })))
+  if (resolved.advancedTools) {
+    ctx.effect(() => ctx.tools.register(defineTool({
+      name: 'wiki_graph_audit',
+      description: 'Read-only vault-wide graph isolation audit without returning graph edges. Reports indexedNodes, checkedLinks, excludedDirsApplied, excludedNodesInIndex, excludedEdgeEndpoints, archiveNodesInIndex, archiveEdgeEndpoints, skippedEntries, scanStable, complete, archiveExcluded and snapshotId. complete is false if files were skipped or two scans differed; archiveExcluded is true only when complete and archive/ was actually excluded from the index and edge endpoints.',
+      parameters: {},
+      output: {
+        schema: { type: 'json' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(_args, exec) {
+        const root = resolveMemoryVaultRoot(resolved.vaultRoot, exec)
+        return await auditGraph(root, resolved, skipLogger(ctx, root)) as unknown as JsonValue
+      },
+    })))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
-    name: 'wiki_graph_page',
-    description: 'Read-only, content-snapshot-validated paging of graph nodes or edges. Choose kind nodes or edges; optional id/depth selects a subgraph, pageSize defaults to 100 and is clamped to pageSizeLimit. Pass nextCursor with the same query and kind for the next page. A changed vault yields stale graph snapshot instead of silently skipping or duplicating results. Returns { kind, nodes, edges, total, offset, pageSize, nextCursor, snapshotId, excludedDirs }. Each page rescans the vault and rebuilds the graph; very large scans are refused by pageScanNodesLimit/pageScanEdgesLimit.',
-    parameters: {
-      kind: { type: 'string', enum: ['nodes', 'edges'], required: true, description: 'Page graph nodes or edges.' },
-      id: { type: 'string', description: 'Optional vault-relative center id; must match on every cursor request.' },
-      depth: { type: 'integer', description: 'Optional subgraph depth; must match on every cursor request.' },
-      pageSize: { type: 'integer', description: 'Optional page size (default 100), clamped to pageSizeLimit.' },
-      includeKeyword: { type: 'boolean', description: 'Include derived keyword edges. Defaults to the configured keywordEdges and must match on every cursor request.' },
-      cursor: { type: 'string', description: 'Opaque nextCursor returned by the preceding page.' },
-    },
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-    },
-    async execute(args, exec) {
-      const root = resolveMemoryVaultRoot(resolved.vaultRoot, exec)
-      const requestedDepth = args.depth ?? resolved.maxDepth
-      const requestedSize = args.pageSize ?? 100
-      assertPositiveInteger('depth', requestedDepth)
-      assertPositiveInteger('pageSize', requestedSize)
-      return await pageGraph(
-        root, resolved, args.kind, args.id, Math.min(requestedDepth, resolved.maxDepthLimit),
-        requestedSize, args.cursor, args.includeKeyword ?? resolved.keywordEdges, skipLogger(ctx, root),
-      ) as unknown as JsonValue
-    },
-  })))
+    ctx.effect(() => ctx.tools.register(defineTool({
+      name: 'wiki_graph_page',
+      description: 'Read-only, content-snapshot-validated paging of graph nodes or edges. Choose kind nodes or edges; optional id/depth selects a subgraph, pageSize defaults to 100 and is clamped to pageSizeLimit. Pass nextCursor with the same query and kind for the next page. A changed vault yields stale graph snapshot instead of silently skipping or duplicating results. Returns { kind, nodes, edges, total, offset, pageSize, nextCursor, snapshotId, excludedDirs }. Each page rescans the vault and rebuilds the graph; very large scans are refused by pageScanNodesLimit/pageScanEdgesLimit.',
+      parameters: {
+        kind: { type: 'string', enum: ['nodes', 'edges'], required: true, description: 'Page graph nodes or edges.' },
+        id: { type: 'string', description: 'Optional vault-relative center id; must match on every cursor request.' },
+        depth: { type: 'integer', description: 'Optional subgraph depth; must match on every cursor request.' },
+        pageSize: { type: 'integer', description: 'Optional page size (default 100), clamped to pageSizeLimit.' },
+        includeKeyword: { type: 'boolean', description: 'Include derived keyword edges. Defaults to the configured keywordEdges and must match on every cursor request.' },
+        cursor: { type: 'string', description: 'Opaque nextCursor returned by the preceding page.' },
+      },
+      output: {
+        schema: { type: 'json' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args, exec) {
+        const root = resolveMemoryVaultRoot(resolved.vaultRoot, exec)
+        const requestedDepth = args.depth ?? resolved.maxDepth
+        const requestedSize = args.pageSize ?? 100
+        assertPositiveInteger('depth', requestedDepth)
+        assertPositiveInteger('pageSize', requestedSize)
+        return await pageGraph(
+          root, resolved, args.kind, args.id, Math.min(requestedDepth, resolved.maxDepthLimit),
+          requestedSize, args.cursor, args.includeKeyword ?? resolved.keywordEdges, skipLogger(ctx, root),
+        ) as unknown as JsonValue
+      },
+    })))
+  }
+
 }

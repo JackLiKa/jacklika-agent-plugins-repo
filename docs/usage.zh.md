@@ -128,7 +128,7 @@ Bundle patch 默认设置 `vaultRoot: '.plugins/memory'`，因此每次调用使
     vaultRoot: '.dsh/memory'
 ```
 
-若要在所有工作区之间共享同一个 Vault，需要在每个会解析 `vaultRoot` 的插件上设置相同的绝对路径：`tool-memory-filesystem`、`tool-memory-graph`、`tool-memory-vector`（若启用）、`memory-queue` 和 `memory-git`。否则队列锁目录、图谱索引与 git 提交仍会留在按工作区隔离的默认位置，导致共享 Vault 不一致。
+设置 `DSH_MEMORY_VAULT` 为绝对路径，可一次性覆盖 Bundle 默认的 `.plugins/memory`，适用于跨项目或共享 Vault，配置最短。`DSH_MEMORY_TIMEZONE` 指定生成时间戳的 IANA 时区（默认 `Asia/Shanghai`）。如果偏好逐行配置，请在每个会解析 `vaultRoot` 的插件上设置相同的绝对路径：`tool-memory-filesystem`、`tool-memory-graph`、`tool-memory-vector`（若启用）、`memory-queue` 和 `memory-git`。否则队列锁目录、图谱索引与 git 提交仍会留在按工作区隔离的默认位置，导致共享 Vault 不一致。
 
 ```yaml
 - id: tool-memory-filesystem
@@ -190,17 +190,17 @@ Bundle 默认 `.plugins/memory/` 会把知识库放在项目工作区内部，�
 
 ## Memory curator 工作流
 
-Bundle 包含 `memory-curator`，提供五个高层工具。它们会自动注册到工具表，但除非挂载 `memory-vault` skill（见[单独挂载 Skill](#单独挂载-skill)），模型不会主动在任务前后调用它们。
+Bundle 包含 `memory-curator`，提供四个高层工具；`memory_forget` 注册在 `tool-memory-filesystem`，这里一并列出。它们会自动注册到工具表，但除非挂载 `memory-vault` skill（见[单独挂载 Skill](#单独挂载-skill)），模型不会主动在任务前后调用它们。
 
 - `memory_recall(query)` — 在开发任务开始时调用。搜索知识库中的相关笔记，让 agent 基于已有上下文继续工作，而不是重复提问。其 `total` 始终报告全库命中数，即使返回的命中列表被截断；任一层截断（搜索层上限或 recall 自身的 20 条展示上限）都会令 `truncated` 为 `true`，模型据此知道何时该收窄查询。`memory-anchor` 写入的逐回合自动入库笔记会从命中列表中隐藏，并从 `total` 中扣除，记账内容不会挤占策展知识。
 - `memory_capture(title, summary, ...)` — 在有意义的任务结束时调用。它根据标题生成稳定笔记 id，检查是否与现有笔记冲突；若发现冲突，会请求用户审批，通过后再把知识写入共享策展区。传入 `requireExisting: true` 表示严格更新由标题推导或显式指定的目标 `id`（不会重定向到同标题的其他笔记，目标必须已存在）：默认以完整的当前结论覆盖旧正文、不请求审批，笔记缺失时失败而不是静默新建。只有新增材料才显式传 `mode: 'append'`，此时旧正文仍可见。捕获会直接检查目标是否存在，并独立于宽泛关键词搜索的结果上限检查全 Vault 精确同标题命中；未指定明确 id 且多个笔记同标题时拒绝猜选。
 - `memory_correct(id, baseVersion, summary, details?, tags?)` — 纠错前先对精确目标调用 `wiki_read`，再传入返回的 `id`、作为 `baseVersion` 的 `version` 和完整新结论。笔记缺失或版本变化时拒绝写入；旧正文被替换，未指定的元数据保留。不追加，也不根据标题猜选目标。
-- `memory_forget(id, baseVersion)` — 把一条策展笔记归档到 `archive/<原 id>`；`memory-git` 提交这次移动，原 id 仍可读取，搜索与图谱默认排除它。版本过期时失败关闭。
+- `memory_forget(id, baseVersion)` — 由 `tool-memory-filesystem` 注册：把一条策展笔记归档到 `archive/<原 id>`；`memory-git` 提交这次移动，原 id 仍可读取，搜索与图谱默认排除它。版本过期时失败关闭。
 - `memory_compact(scope?, maxAgeDays?, keepSessions?, dryRun?)` — 维护 pass。`scope: 'auto-capture'` 归档超过 `keepSessions` 的旧逐回合捕获；`scope: 'stale'` 归档早于 `maxAgeDays` 且无入链 `[[links]]` 的笔记。该 pass 只读取显式链接边，稠密关键词图不会撑大它。`dryRun: true` 预览选中项。
 
 `memory_capture` 还接受 `supersedes: [ids]`：新笔记提交后，列出的每篇笔记由 `memory_forget` 归档，新笔记在 frontmatter 记录这些 id——这是把多篇报告合并为一篇规范笔记的受支持方式。`memory_capture` 默认 `scope: shared`，笔记落在 `shared/notes/` 下，由 `memory-git` 自动提交。若使用 `scope: private`，笔记会进入当前 agent 命名空间（`agents/<key>/`），不被其他 session 共享。
 
-要让规模变大的 `shared/notes/` 保持可浏览，可配置 curator 的 `categories`（`<分类>` → `<选择标签>`）：捕获的标签命中第一个分类时，笔记落在 `shared/notes/<category>/<slug>.md`；未命中的捕获保持平铺，因此启用分类不会移动既有笔记。单次调用可显式传 `category`，也可用只读的 `wiki_index` 工具按目录与标签列出 Vault 分组：
+要让规模变大的 `shared/notes/` 保持可浏览，可配置 curator 的 `categories`（`<分类>` → `<选择标签>`）：捕获的标签命中第一个分类时，笔记落在 `shared/notes/<category>/<slug>.md`；未命中的捕获保持平铺，因此启用分类不会移动既有笔记。单次调用可显式传 `category`。只读的 `wiki_index` 工具按目录与标签列出 Vault 分组；在 filesystem 行设置 `advancedTools: true` 后启用（profile 的行 patch 会替换整行配置，因此需重复该行的其他键）：
 
 ```yaml
 - id: memory-curator
@@ -221,7 +221,7 @@ Bundle 包含 `memory-curator`，提供五个高层工具。它们会自动注�
     agentKey: 'main'
 ```
 
-`agentKey` 为空时写入 `agents/<session id>/`；配置后写入 `agents/<agentKey>/`。以 `shared/` 开头的路径不重写，并默认由 `memory-git` 提交。
+`agentKey` 为空时写入 `agents/<session id>/`；配置后写入 `agents/<agentKey>/`。不是安全路径段的 session id 会映射到带哈希的 `~<readable>-<hash>` 命名空间，避免不同拼写碰撞。以 `shared/` 开头的路径不重写，并默认由 `memory-git` 提交。
 
 注意 `memory-scope` 只提供**路径命名空间隔离**——防止不同 agent 意外写入同一个笔记 id。它**不**控制 git 提交范围。默认情况下，`memory-git` 同时提交 `shared/` 和 `agents/` 下的写入（`prefixes` 默认值为 `['shared/', 'agents/']`），因此私有命名空间的笔记仍然会出现在共享 Vault 的 git 历史中。若要把 agent 作用域的笔记排除在 git 之外，可以覆盖 git 插件的 `prefixes`，只提交 shared 笔记：
 
@@ -284,7 +284,7 @@ Bundle 默认禁用 vector。只有显式提供 HTTP(S) endpoint 与 model 后�
 | 写一条私有笔记 `daily/x.md` | 落到 `<vault>/agents/<session id>/daily/x.md`；`memory-git` 默认提交 `agents/`，如需排除请设 `prefixes: ['shared/']` |
 | 读取笔记并跟随 `[[链接]]` | `wiki_read` 在 `linkedNotes` 中返回被链接的笔记 |
 | 搜索 vault / 展示链接图 | `wiki_search` 返回被上限截断的命中列表外加 `total` 与 `truncated`；`wiki_graph` 返回节点与边，节点/边上限分别由 `truncated`/`edgesTruncated` 标记，`includeKeyword: false` 只返回显式 `[[link]]` 边 |
-| 查看 vault 的组织方式 | `wiki_index` 按目录与 frontmatter 标签列出 id 与标题，受 `maxIndexNotes` 限制并通过 `truncated` 报告截断 |
+| 查看 vault 的组织方式 | 在 filesystem 行开启 `advancedTools`，再用 `wiki_index` 按目录与 frontmatter 标签列出 id 与标题，受 `maxIndexNotes` 限制并通过 `truncated` 报告截断 |
 
 `<vault>` 默认为 `<session workspace>/.plugins/memory/`。请单独挂载 `skills/memory-vault`（`customSkillDirs`），否则模型不会知道"先读后写"与 `baseVersion` 的约定。
 
@@ -292,7 +292,7 @@ Bundle 默认禁用 vector。只有显式提供 HTTP(S) endpoint 与 model 后�
 
 记忆套件通过 Cordis 日志器（`ctx.logger`）输出结构化运行时诊断信息，前提是部署环境启用了对应日志级别。套件本身不收集指标、链路或遥测数据；可观测性由本地日志与内置审计轨迹组成。
 
-- `debug` —— 由 `memory-queue`（锁获取/释放、stale-lock 回收、超时）、`memory-git`（git 命令调用与 `index.lock` 重试）、`memory-scope`（id 拒绝、命名空间重写、透传）和 `memory-curator`（召回过滤计数与捕获目标/冲突决策）输出。
+- `debug` —— 由 `memory-queue`（锁获取/释放、stale 锁回收或拒绝、超时）、`memory-git`（git 命令调用与 `index.lock` 重试）、`memory-scope`（id 拒绝、命名空间重写、透传）和 `memory-curator`（召回过滤计数与捕获目标/冲突决策）输出。
 - `warn` —— 在注册失败（任意插件）、`memory-queue` 锁超时、`memory-git` git/命令失败、`memory-anchor` 自动捕获失败，以及 `tool-memory-filesystem`/`tool-memory-graph` 跳过不可读仓库条目时输出。
 - 审计轨迹 —— `memory-git` 将每个匹配的 `wiki_write` 提交到 `<vault>/.git`，提交主题为笔记 id；`memory-anchor` 将每轮会话写入 `shared/notes/auto-capture/` 下的 `auto-capture` 笔记。这两者共同构成“何时改了什么”的持久时间线。
 
@@ -310,7 +310,7 @@ Bundle 默认禁用 vector。只有显式提供 HTTP(S) endpoint 与 model 后�
 | Git 不存在 | 安装 Git 并确认 `git --version` 可在 `PATH` 运行，或在自定义 Bundle 中不挂 `memory-git`。 |
 | Git identity 错误 | 插件通过 `git -c` 提供单次命令 identity，永不改全局配置；查看原样返回的 Git 错误。 |
 | Vault 无权限 | 选择可写的 `vaultRoot`；工具会返回结构化的仓库相对错误（如 `cannot read note "x.md": permission denied`），扫描则跳过不可读条目并记 `warn` 日志，而不是整次失败。 |
-| 锁超时 | 检查其他活跃 writer；只有心跳持续不变且同机 PID 检查通过后才回收 stale lock。 |
+| 锁超时 | 检查其他活跃 writer；同机 stale lock 只有在心跳持续不变且 PID 确实已死亡后才回收；其他主机的 owner 默认等到 timeout，除非启用 `reclaimForeignLocks`，或运维确认该主机已停并清理锁。 |
 | Skill 未加载 | 检查 `customSkillDirs` 指向包含 `memory-vault/SKILL.md` 的目录；非 HMR Profile 需重启。 |
 | Vector endpoint 错误 | 检查 HTTP(S) URL、model、环境变量 key、timeout 与 OpenAI 兼容的 `data[].embedding` 响应。 |
 

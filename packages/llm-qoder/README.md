@@ -112,7 +112,7 @@ Capability is only claimed when verified. `resolveModel` declares image input on
 - **The fallback estimate is not provider metering.** It is good enough for the context meter and compaction thresholds, not for billing or cache-hit analysis.
 - **Warm sessions are process state.** `maxSessions` bounds them, overflow closes the least recently used session, a host restart rebuilds cold, and each warm session holds a live CLI subprocess.
 - **Runtime strings are upstream's.** Prompt instructions, role labels, the `Qoder 自定义` display name and the CJK catalog descriptions are kept verbatim; they are behaviour surface — what the inner model and the UI read — deliberately excluded from the English-comment migration.
-- **Upstream's unit specs are not carried over.** Coverage today is the Loader composition test below; porting the seven upstream spec files and adapting them to the cache-bucket patch is deferred.
+- **Upstream's unit specs are ported.** The seven upstream spec files cover the adapter, catalog, JSON-schema bridge, model catalog, renderer, warm-session stream, and vision behavior; the Loader composition test covers the real service seam. The Qoder CLI itself still needs a signed-in account for an end-to-end turn.
 
 <a id="provenance-and-local-changes"></a>
 ## Provenance and Local Changes
@@ -124,11 +124,11 @@ Local changes, all in the host half:
 1. **Package shape** — rebuilt as `packages/llm-qoder` under this repository's conventions: `src/` TypeScript compiled by `tsc` (upstream shipped `lib/` output alongside sources), `@jacklika/dsh-llm-qoder` identity, this bilingual README pair.
 2. **Cache-bucket usage patch** — [session.ts](src/session.ts) reports provider cache traffic before the session-level estimate: a frame carrying `cache_read_input_tokens`/`cache_creation_input_tokens` outranks the estimate, its buckets are disjoint (input excludes cache reads and writes) and carry `totalTokens`, and a reasoning estimate is emitted only when it does not exceed the provider's own output count. The estimate remains the fallback, where upstream used it unconditionally.
 3. **Lint cleanup** — the reasoning-effort policy object in [adapter.ts](src/adapter.ts) no longer spreads a conditional expression.
-4. **Unit specs not carried over** — upstream shipped seven `.spec.ts` files; this package ships one real Loader composition test instead.
+4. **Unit specs carried over** — upstream's seven `.spec.ts` files ship here, alongside one real Loader composition test. The only semantic test adjustment is the in-flight stream conflict code, because the 0.2.2 line exposes `INVALID_REQUEST` rather than `CONFLICT`.
 
 Everything else is byte-identical to upstream, including the runtime strings listed under Known Limitations. The one exception is [models.ts](src/models.ts), which upstream shipped with CRLF line endings and this repository's `.gitattributes` normalizes to LF.
 
 <a id="dev-note"></a>
 ## Dev Note
 
-`tests/loader-composition.spec.ts` boots the real Loader beside the real `@deepseek-ai/dsh-llm` service and asserts the composition seam: both routes appear in the provider directory with their display names, the adapter's entries reach `listConfigurableProviders()`, and disposing the plugin fiber withdraws them. It deliberately stops before any model lookup, because every catalog path in this adapter goes through the local Qoder CLI login, which a hermetic test cannot assume.
+`tests/loader-composition.spec.ts` boots the real Loader beside the real `@deepseek-ai/dsh-llm` service and asserts the composition seam: both routes appear in the provider directory with their display names, the adapter's entries reach `listConfigurableProviders()`, and disposing the plugin fiber withdraws them. It stops before any model lookup, because every catalog path in this adapter goes through the local Qoder CLI login, which a hermetic test cannot assume. The seven ported unit specs exercise the remaining behavior against a mocked SDK.

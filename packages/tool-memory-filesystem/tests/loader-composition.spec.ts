@@ -44,7 +44,7 @@ function searchPage<T>(result: { content: { type: string; text?: string }[] }): 
  * @param extraConfig - extra raw config lines appended under `config:`.
  * @returns the booted context.
  */
-async function boot(vaultRoot?: string, indexHiddenDirs = false, maxSearchResults?: number, extraConfig: string[] = []): Promise<Context> {
+async function boot(vaultRoot?: string, indexHiddenDirs = false, maxSearchResults?: number, extraConfig: string[] = [], advancedTools = true): Promise<Context> {
   root = await mkdtemp(join(tmpdir(), 'dsh-memory-loader-'))
   const configPath = join(root, 'cordis.yml')
   const configLines = [
@@ -52,12 +52,13 @@ async function boot(vaultRoot?: string, indexHiddenDirs = false, maxSearchResult
     "- name: '@deepseek-ai/dsh-tools'",
     "- name: '@deepseek-ai/dsh-tool-executor-native'",
     "- name: '@jacklika/dsh-tool-memory-filesystem'",
-    ...vaultRoot !== undefined || indexHiddenDirs || maxSearchResults !== undefined || extraConfig.length > 0
+    ...vaultRoot !== undefined || indexHiddenDirs || maxSearchResults !== undefined || extraConfig.length > 0 || advancedTools
       ? [
         '  config:',
         ...vaultRoot !== undefined ? [`    vaultRoot: ${vaultRoot}`] : [],
         ...indexHiddenDirs ? ['    indexHiddenDirs: true'] : [],
         ...maxSearchResults !== undefined ? [`    maxSearchResults: ${maxSearchResults}`] : [],
+        ...advancedTools ? ['    advancedTools: true'] : [],
         ...extraConfig,
       ]
       : [],
@@ -139,6 +140,12 @@ describe('tool-memory-filesystem real Loader composition through cordis.yml', ()
     expect(names).toContain('wiki_search')
     expect(names).toContain('wiki_index')
     expect(names).toContain('wiki_write')
+  })
+
+  it('hides wiki_index from the default tool surface', async () => {
+    const vault = await makeVault()
+    const ctx = await boot(vault, false, undefined, [], false)
+    expect(ctx.tools.schemas().some(schema => schema.name === 'wiki_index')).toBe(false)
   })
 
   it('attests the calling session workspace and resolved vault before writes', async () => {

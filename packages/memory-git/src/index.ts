@@ -66,7 +66,7 @@ export interface Config {
   authorName?: string
   /** Commit author email written into `git -c user.email`. */
   authorEmail?: string
-  /** Prefix of each generated commit message; the note id follows it. */
+  /** Prefix of each generated commit subject; line breaks are folded out. */
   commitPrefix?: string
   /** Retries when `.git/index.lock` is held by another git process. */
   indexLockRetries?: number
@@ -159,8 +159,35 @@ async function ensureRepo(vault: string, resolved: ResolvedConfig, signal: Abort
 }
 
 /**
+ * Fold every commit subject to one line. Git treats a blank line as the
+ * subject/body separator, so a newline in a configured prefix or a note id
+ * would otherwise inject headers or arbitrary body text.
+ * @param subject - raw subject built from the prefix and note id.
+ * @returns a single-line subject with control characters collapsed to spaces.
+ */
+function commitSubject(subject: string): string {
+  let folded = ''
+  let pendingSpace = false
+  for (const char of subject) {
+    const code = char.codePointAt(0) ?? 0
+    const whitespace = code < 0x20 || code === 0x7f || code === 0x2028 || code === 0x2029 || /\s/u.test(char)
+    if (whitespace) {
+      if (folded !== '') pendingSpace = true
+      continue
+    }
+    if (pendingSpace) {
+      folded += ' '
+      pendingSpace = false
+    }
+    folded += char
+  }
+  return folded === '' ? 'memory update' : folded
+}
+
+/**
  * Stage and commit one written note when it differs from `HEAD`. `status`
- * keeps no-op writes from producing empty commits; the commit pathspec limits
+ * keeps no-op writes from producing empty commits; the subject is folded to one
+ * line before git sees it; the commit pathspec limits
  * the record to the written note so concurrent unrelated changes are untouched.
  * @param vault - absolute repository working tree.
  * @param id - vault-relative note id as reported by the tool call.
@@ -175,7 +202,7 @@ async function commitWrite(vault: string, id: string, resolved: ResolvedConfig, 
   await git(vault, [
     '-c', `user.name=${resolved.authorName}`,
     '-c', `user.email=${resolved.authorEmail}`,
-    'commit', '-m', `${prefix}: ${id}`, '--', id,
+    'commit', '-m', commitSubject(`${prefix}: ${id}`), '--', id,
   ], resolved, signal, logger)
   logger?.debug(`memory-git: committed ${id}`)
 }
@@ -219,7 +246,7 @@ async function commitForget(vault: string, id: string, archivedTo: string, resol
   await git(vault, [
     '-c', `user.name=${resolved.authorName}`,
     '-c', `user.email=${resolved.authorEmail}`,
-    'commit', '-m', `memory_forget: ${id} -> ${archivedTo}`, '--', ...paths,
+    'commit', '-m', commitSubject(`memory_forget: ${id} -> ${archivedTo}`), '--', ...paths,
   ], resolved, signal, logger)
   logger?.debug(`memory-git: committed forget ${id} -> ${archivedTo}`)
 }

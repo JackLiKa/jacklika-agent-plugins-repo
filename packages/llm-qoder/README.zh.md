@@ -112,7 +112,7 @@ bundle 自带的 patch 已经以 `llm-qoder` 这个 id 插入该行；profile �
 - **回退估算不是 provider 计量。** 它够上下文计量与压缩阈值使用，不足以支撑计费或缓存命中分析。
 - **常驻会话是进程状态。** `maxSessions` 为它们设上限，溢出时关闭最久未用者，宿主重启后冷重建，而每个常驻会话都持有一个活的 CLI 子进程。
 - **运行时字符串来自上游。** prompt 指令、角色标签、`Qoder 自定义` 显示名与 CJK 目录描述都逐字保留；它们是行为面 —— inner 模型与 UI 读到的东西 —— 有意排除在英文注释迁移之外。
-- **上游的单元测试未搬过来。** 目前的覆盖是下面的 Loader 组合测试；移植上游那七个 spec 文件并适配缓存分桶补丁一事待办。
+- **上游的单元测试已搬过来。** 七个上游 spec 文件覆盖适配器、目录、JSON Schema 桥、模型目录、渲染器、常驻会话流与视觉输入；Loader 组合测试覆盖真实服务 seam。真正跑一轮 qoder 回合仍需要已登录的 Qoder 账号。
 
 <a id="provenance-and-local-changes"></a>
 ## 来源与本地改动
@@ -124,11 +124,11 @@ bundle 自带的 patch 已经以 `llm-qoder` 这个 id 插入该行；profile �
 1. **包形态** —— 重建为 `packages/llm-qoder` 并遵循本仓库约定：`src/` TypeScript 由 `tsc` 编译（上游同时交付 `lib/` 产物与源码）、包名 `@jacklika/dsh-llm-qoder`、本双语 README 对。
 2. **缓存分桶用量补丁** —— [session.ts](src/session.ts) 让 provider 缓存流量先于会话级估算上报：带 `cache_read_input_tokens`/`cache_creation_input_tokens` 的帧优先于估算，其分桶互不重叠（输入不含缓存读写）并携带 `totalTokens`，且只有在不超过 provider 自己的输出计数时才发出 reasoning 估算。估算仍是回退路径，而上游是无条件使用它。
 3. **lint 清理** —— [adapter.ts](src/adapter.ts) 中 reasoning effort 的策略对象不再展开一个条件表达式。
-4. **单元测试未搬过来** —— 上游附带七个 `.spec.ts`；本包改为一个真实的 Loader 组合测试。
+4. **单元测试已搬过来** —— 上游的七个 `.spec.ts` 随本包一起交付，另加一个真实的 Loader 组合测试。唯一的语义测试调整是进行中流的冲突码：0.2.2 线暴露的是 `INVALID_REQUEST`，而非 `CONFLICT`。
 
 其余部分与上游逐字节一致，包括「已知限制」里列出的运行时字符串。唯一的例外是 [models.ts](src/models.ts)：上游以 CRLF 换行发布，本仓库的 `.gitattributes` 会将其规范化为 LF。
 
 <a id="dev-note"></a>
 ## 开发说明
 
-`tests/loader-composition.spec.ts` 在真实的 `@deepseek-ai/dsh-llm` 服务旁启动真实 Loader，断言组合 seam：两条路由带着各自的显示名出现在 provider 目录中，适配器的条目出现在 `listConfigurableProviders()` 里，释放插件 fiber 后它们被撤回。它有意止步于任何模型查找之前，因为该适配器里每条目录路径都要经过本机 Qoder CLI 登录，而封闭测试无法假定它存在。
+`tests/loader-composition.spec.ts` 在真实的 `@deepseek-ai/dsh-llm` 服务旁启动真实 Loader，断言组合 seam：两条路由带着各自的显示名出现在 provider 目录中，适配器的条目出现在 `listConfigurableProviders()` 里，释放插件 fiber 后它们被撤回。它止步于任何模型查找之前，因为该适配器里每条目录路径都要经过本机 Qoder CLI 登录，而封闭测试无法假定它存在。移植过来的七个单元 spec 在 mock SDK 上覆盖其余行为。

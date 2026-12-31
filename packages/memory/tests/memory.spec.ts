@@ -27,7 +27,7 @@ describe('dsh-memory bundle', () => {
     expect(Array.isArray(parsed)).toBe(true)
 
     const rows = (parsed as {
-      insert?: { id?: string; name?: string; disabled?: boolean }[]
+      insert?: { id?: string; name?: string; disabled?: boolean; config?: Record<string, unknown> }[]
     }[]).flatMap(patch => patch.insert ?? [])
     const ids = rows.map(row => row.id)
 
@@ -36,6 +36,13 @@ describe('dsh-memory bundle', () => {
     expect(ids.indexOf('memory-queue')).toBeLessThan(ids.indexOf('memory-git'))
     expect(ids.indexOf('memory-git')).toBeLessThan(ids.indexOf('tool-memory-filesystem'))
     expect(rows.find(row => row.id === 'tool-memory-vector')?.disabled).toBe(true)
+
+    // Graph defaults stay useful while bounding dense vocabulary edges.
+    expect(rows.find(row => row.id === 'tool-memory-graph')?.config).toMatchObject({
+      keywordEdges: true,
+      keywordMaxDocFraction: 0.5,
+      keywordEdgeTopK: 8,
+    })
 
     // Every named plugin resolves through the bundle's own dependencies.
     for (const row of rows) {

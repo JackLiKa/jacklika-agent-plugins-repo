@@ -20,8 +20,10 @@
 | `memory_recall` | `memory-curator` | 否 | 召回既有笔记，隐藏自动捕获噪声 |
 | `memory_capture` | `memory-curator` | 是 | 捕获结论，带冲突检测 |
 | `memory_correct` | `memory-curator` | 是 | 按当前版本替换一篇笔记 |
-| `memory_forget` | `memory-curator` | 是 | 把一篇笔记归档到 `archive/` |
+| `memory_forget` | `tool-memory-filesystem` | 是 | 把一篇笔记归档到 `archive/` |
 | `memory_compact` | `memory-curator` | 是 | 归档旧捕获或过期无入链笔记 |
+
+`wiki_index`、`wiki_graph_audit` 与 `wiki_graph_page` 是管理工具：只有在 `tool-memory-filesystem` 或 `tool-memory-graph` 上设置 `advancedTools: true` 才会注册。默认 Bundle 保留这些包与能力，但不把对应 schema 放进模型请求。
 
 ## 工具契约
 
@@ -33,23 +35,23 @@
 
 - `wiki_read(id, depth?)` — 返回 `{ id, frontmatter, body, links, linkedNotes, version, mtime, modifiedExternally }`。`version` 是原始笔记文本的 SHA-1，也是回传给 `baseVersion` 的值。
 - `wiki_search(query, exactTitle?, maxResults?)` — 返回 `{ hits, total, truncated, fused, semantic }`；每条命中带 `id`、`title`、`score`、`backlinks`、`expired`。
-- `wiki_index(under?, maxNotes?, includeTags?)` — 返回 `{ under, total, shown, truncated, directories, tags }`；`directories` 为 `[{ dir, count, notes }]`，`tags` 为 `[{ tag, count, notes }]`。
+- `wiki_index(under?, maxNotes?, includeTags?)` — 仅在 `advancedTools: true` 时注册。返回 `{ under, total, shown, truncated, directories, tags }`；`directories` 为 `[{ dir, count, notes }]`，`tags` 为 `[{ tag, count, notes }]`。
 - `wiki_write(id, content, mode?, baseVersion?, requireExisting?)` — 返回 `{ id, mode, bytes, version }`。`mode` 为 `append` 或 `overwrite`；`requireExisting` 表示只更新、不新建。
 - `wiki_history(id, limit?)` — 返回 `{ commits: [{ hash, date, message, author }] }`。
 - `wiki_restore(id, hash, baseVersion)` — 返回写入后的 version；必须把当前 `version` 作为 `baseVersion`。
+- `memory_forget(id, baseVersion)` — 将笔记归档到 `archive/<id>`；笔记仍可读取，默认不出现在搜索与图中。
 
 ### 图工具
 
 - `wiki_graph(id?, depth?, maxNodes?, maxEdges?, includeKeyword?)` — 返回 `{ nodes, edges, truncated, edgesTruncated, nodesTotal, nodesReturned, edgesTotal, edgesReturned, edgesDropped, effectiveMaxNodes, effectiveMaxEdges, excludedDirs }`。显式链接没有 `type`；关键词边带 `type: 'keyword'`、`keywords` 与 `weight`。
-- `wiki_graph_audit()` — 返回 `{ indexedNodes, checkedLinks, excludedDirsApplied, excludedNodesInIndex, excludedEdgeEndpoints, archiveNodesInIndex, archiveEdgeEndpoints, skippedEntries, scanStable, complete, archiveExcluded, snapshotId }`。
-- `wiki_graph_page(kind, id?, depth?, pageSize?, includeKeyword?, cursor?)` — 返回 `{ kind, nodes, edges, total, offset, pageSize, nextCursor, snapshotId, excludedDirs }`。用 `nextCursor` 继续，并保持相同的 `kind`、`id`、`depth` 与 `includeKeyword`；图变化时返回 `stale graph snapshot`。
+- `wiki_graph_audit()` — 仅在 `advancedTools: true` 时注册。返回 `{ indexedNodes, checkedLinks, excludedDirsApplied, excludedNodesInIndex, excludedEdgeEndpoints, archiveNodesInIndex, archiveEdgeEndpoints, skippedEntries, scanStable, complete, archiveExcluded, snapshotId }`。
+- `wiki_graph_page(kind, id?, depth?, pageSize?, includeKeyword?, cursor?)` — 仅在 `advancedTools: true` 时注册。返回 `{ kind, nodes, edges, total, offset, pageSize, nextCursor, snapshotId, excludedDirs }`。用 `nextCursor` 继续，并保持相同的 `kind`、`id`、`depth` 与 `includeKeyword`；图变化时返回 `stale graph snapshot`。
 
 ### 策展工具
 
 - `memory_recall(query, maxResults?)` — 命中形状同 `wiki_search`；自动捕获笔记被隐藏并从 `total` 中扣除。
 - `memory_capture(title, summary, details?, tags?, id?, scope?, mode?, requireExisting?, conflictPolicy?, category?, supersedes?, source_session?, commit?, verified?)` — 返回 `{ written, id, mode, conflict, version, created?, updated?, committed?, category?, superseded?, supersedeErrors? }`。`category` 把笔记落到 `<notesDir>/<category>/`；`supersedes` 在写入后归档列出的笔记。
 - `memory_correct(id, baseVersion, summary, details?, tags?)` — 返回同样的写入字段，`mode: 'overwrite'`、`conflict: false`。
-- `memory_forget(id, baseVersion)` — 返回 `{ forgotten, id, archivedTo, version }`。
 - `memory_compact(scope?, maxAgeDays?, keepSessions?, dryRun?)` — 返回 `{ compacted, kept, archived, archivedIds }`；`dryRun` 时另有 `wouldArchive`。
 
 ### 语义搜索
@@ -58,6 +60,8 @@
 
 ## 配置参考
 
+profile 的行 patch 会替换该行的整个配置对象；请重复该行仍然需要的每个键。
+
 ### Bundle patch 默认值
 
 | 条目 | 关键默认值 |
@@ -65,9 +69,9 @@
 | `memory-scope` | `role: 'scoped'`、`scopePrefix: 'agents'`、`sharedPrefixes: ['shared/']` |
 | `memory-queue` | `crossProcessLock: true`、`laneArgument: 'id'`、`toolNames: ['wiki_write', 'wiki_restore', 'memory_forget', 'memory_compact']` |
 | `memory-git` | `prefixes: ['shared/', 'agents/']`、`nestedRepo: 'init'`、`toolNames: ['wiki_write', 'wiki_restore', 'memory_forget']` |
-| `tool-memory-filesystem` | `vaultRoot: '.plugins/memory'`、`extensions: ['.md']`、`maxLinkDepth: 1`、`maxSearchResults: 20` |
+| `tool-memory-filesystem` | `vaultRoot: '.plugins/memory'`、`extensions: ['.md']`、`maxLinkDepth: 1`、`maxSearchResults: 20`、`advancedTools: false` |
 | `memory-curator` | `notesDir: 'shared/notes'`、`conflictPolicy: 'ask'`、`defaultScope: 'shared'` |
-| `tool-memory-graph` | `vaultRoot: '.plugins/memory'`、`maxDepth: 1`、`maxNodes: 200`、`maxEdges: 1000` |
+| `tool-memory-graph` | `vaultRoot: '.plugins/memory'`、`maxDepth: 1`、`maxNodes: 200`、`maxEdges: 1000`、`keywordEdges: true`、`keywordMaxDocFraction: 0.5`、`keywordEdgeTopK: 8`、`advancedTools: false` |
 | `tool-memory-vector` | 禁用 |
 
 ### tool-memory-filesystem
@@ -84,6 +88,7 @@
 | `indexCacheSize` | `0` | 跨调用缓存的 Vault 搜索索引数 |
 | `bundleName` | `''` | `memory_runtime_info` 报告的 Bundle 名 |
 | `bundleVersion` | `''` | `memory_runtime_info` 报告的 Bundle 版本 |
+| `advancedTools` | `false` | 注册 `wiki_index` 管理工具 |
 
 ### tool-memory-graph
 
@@ -106,6 +111,7 @@
 | `keywordMaxDocFraction` | `1` | 丢弃被超过该比例笔记共享的词 |
 | `keywordEdgeTopK` | `0` | 每个节点的互近邻关键词边数；`0` 关闭剪枝 |
 | `subgraphEdgeScope` | `'full'` | 子图关键词边取自全量列表还是 frontier |
+| `advancedTools` | `false` | 注册 `wiki_graph_audit` 与 `wiki_graph_page` |
 
 ### tool-memory-vector
 
@@ -132,10 +138,11 @@
 | `vaultRoot` | `''` | 存放锁目录的 Vault 根 |
 | `crossProcessLock` | `false` | 启用跨进程 `mkdir` 锁 |
 | `laneArgument` | `''` | 用作锁车道的参数 |
-| `lockStaleMs` | `15000` | 心跳不再变化后多久可回收 |
+| `lockStaleMs` | `15000` | 心跳不再变化后多久进入 stale 锁回收判定 |
 | `lockHeartbeatMs` | `2000` | 心跳写入间隔 |
 | `lockTimeoutMs` | `30000` | 等待锁的最长时间 |
 | `lockRetryMs` | `100` | 等待期间的重试间隔 |
+| `reclaimForeignLocks` | `false` | 未校验 PID 时回收其他主机的 stale 锁 |
 
 ### memory-git
 
@@ -149,7 +156,7 @@
 | `autoInit` | `true` | 缺失时创建 Vault 本地仓库 |
 | `authorName` | `'dsh-memory-git'` | 命令级提交作者名 |
 | `authorEmail` | `'dsh-memory-git@localhost'` | 命令级提交作者邮箱 |
-| `commitPrefix` | `'wiki_write'` | 提交主题前缀 |
+| `commitPrefix` | `'wiki_write'` | 提交主题前缀；换行会被折叠 |
 | `indexLockRetries` | `30` | `index.lock` 重试次数 |
 | `indexLockRetryMs` | `100` | `index.lock` 重试间隔 |
 
@@ -208,7 +215,7 @@
 
 | 参数 | 默认值 | 含义 |
 |---|---|---|
-| `--vault` | `<cwd>/.plugins/memory/` | 通过 stdio 提供的 Vault 根 |
+| `--vault` | `<cwd>/.plugins/memory/` | 通过 stdio 提供的 Vault 根；未传该参数时 `DSH_MEMORY_VAULT` 覆盖默认值 |
 | `--max-link-depth` | `1` | 读取时跟随的链接深度 |
 | `--notes-dir` | `shared/notes` | MCP `memory_capture` 的共享区 |
 
@@ -218,6 +225,8 @@
 |---|---|---|
 | `DSH_MEMORY_CONFLICT_POLICY` | `memory-curator` | `ask` 或 `skip`；为 headless 运行放宽默认值，且永远不会把已配置的 `skip` 收紧 |
 | `DSH_MEMORY_EMBEDDING_API_KEY` | `tool-memory-vector` | embeddings 端点的 Bearer 令牌 |
+| `DSH_MEMORY_VAULT` | filesystem、graph、vector、queue、git、MCP | 覆盖默认 Vault 位置；显式的非默认 `vaultRoot` 仍优先 |
+| `DSH_MEMORY_TIMEZONE` | memory-time 消费者 | 生成时间戳的 IANA 时区，默认 Asia/Shanghai |
 | `DSH_HOME`、`DSH_PROFILE`、`DSH_PROFILE_DIR`、`DSH_SESSION_ID` | Harness | `memory_runtime_info` 报告的运行态事实 |
 
 ## 状态字段

@@ -231,6 +231,70 @@ describe('memory-queue real Loader composition through cordis.yml', () => {
     }
   })
 
+  it('does not reclaim a foreign-host owner whose PID cannot be verified', async () => {
+    const vault = await mkdtemp(join(tmpdir(), 'dsh-queue-vault-'))
+    try {
+      const ctx = await boot([
+        '    crossProcessLock: true',
+        `    vaultRoot: ${vault}`,
+        '    lockStaleMs: 300',
+        '    lockHeartbeatMs: 100',
+        '    lockTimeoutMs: 700',
+        '    lockRetryMs: 50',
+      ])
+      const intervals: Interval[] = []
+      registerSlowTool(ctx, intervals)
+      const lockPath = join(vault, '.memory-queue.lock')
+      await mkdir(lockPath)
+      await writeFile(join(lockPath, 'owner.json'), JSON.stringify({
+        token: 'foreign-owner',
+        hostname: 'some-other-host',
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+      }))
+      await writeFile(join(lockPath, 'heartbeat'), '0')
+
+      const blocked = await call(ctx, 'foreign-live')
+      expect(blocked.isError).toBe(true)
+      if (blocked.isError) expect(blocked.error.message).toContain('timed out waiting for vault lock')
+      await expect(stat(lockPath)).resolves.toBeDefined()
+    } finally {
+      await rm(vault, { recursive: true, force: true })
+    }
+  })
+
+  it('reclaims a foreign-host owner when reclaimForeignLocks is explicitly enabled', async () => {
+    const vault = await mkdtemp(join(tmpdir(), 'dsh-queue-vault-'))
+    try {
+      const ctx = await boot([
+        '    crossProcessLock: true',
+        '    reclaimForeignLocks: true',
+        `    vaultRoot: ${vault}`,
+        '    lockStaleMs: 300',
+        '    lockHeartbeatMs: 100',
+        '    lockTimeoutMs: 1200',
+        '    lockRetryMs: 50',
+      ])
+      const intervals: Interval[] = []
+      registerSlowTool(ctx, intervals)
+      const lockPath = join(vault, '.memory-queue.lock')
+      await mkdir(lockPath)
+      await writeFile(join(lockPath, 'owner.json'), JSON.stringify({
+        token: 'foreign-owner',
+        hostname: 'some-other-host',
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+      }))
+      await writeFile(join(lockPath, 'heartbeat'), '0')
+
+      const result = await call(ctx, 'foreign-reclaim')
+      expect(result.isError).toBe(false)
+      await expect(stat(lockPath)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      await rm(vault, { recursive: true, force: true })
+    }
+  })
+
   it('does not reclaim a lock whose heartbeat counter keeps advancing', async () => {
     const vault = await mkdtemp(join(tmpdir(), 'dsh-queue-vault-'))
     const ctx = await boot([

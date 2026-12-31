@@ -28,7 +28,9 @@ function argValue(flag, fallback) {
   const i = args.indexOf(flag)
   return i >= 0 && args[i + 1] !== undefined ? args[i + 1] : fallback
 }
-const VAULT = resolve(argValue('--vault', join(process.cwd(), '.plugins', 'memory')))
+const defaultVault = process.env.DSH_MEMORY_VAULT?.trim()
+  || join(process.cwd(), '.plugins', 'memory')
+const VAULT = resolve(argValue('--vault', defaultVault))
 const MAX_LINK_DEPTH = Number(argValue('--max-link-depth', '1'))
 const NOTES_DIR = (argValue('--notes-dir', 'shared/notes') || 'shared/notes').replace(/\/+$/, '')
 const EXTENSIONS = ['.md']

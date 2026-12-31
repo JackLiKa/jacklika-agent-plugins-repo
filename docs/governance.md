@@ -51,6 +51,8 @@ Working memory is evidence, not knowledge. Anything another session must rely on
 | Monthly | review `wiki_graph` with `includeKeyword: false` for link structure, and with keyword edges on only for discovery |
 | Quarterly | review the `categories` map and retire notes whose decisions no longer hold |
 
+`wiki_index` is a management tool; set `advancedTools: true` on the filesystem row to use it for the monthly review. The Bundle ships the sparse graph settings shown below by default; the profile example keeps them explicit.
+
 ## Configuration
 
 ```yaml

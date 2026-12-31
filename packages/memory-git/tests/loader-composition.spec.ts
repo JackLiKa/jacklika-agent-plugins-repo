@@ -131,6 +131,26 @@ describe('memory-git real Loader composition through cordis.yml', () => {
     expect(log).toContain('shared/summary.md')
   })
 
+  it('folds line breaks from commitPrefix and note ids out of the commit subject', async () => {
+    const vault = await mkdtemp(join(tmpdir(), 'dsh-git-vault-'))
+    try {
+      const ctx = await boot(vault, ['    commitPrefix: "wiki_write\n\nInjected-Header: yes"'])
+
+      const first = await write(ctx, 'w1', 'shared/prefix.md')
+      expect(first.isError).toBe(false)
+      const firstMessage = await execFileAsync('git', ['-C', vault, 'log', '-1', '--format=%B'])
+      expect(firstMessage.stdout.trim().split(/\r?\n/)).toHaveLength(1)
+
+      const id = 'shared/notes/line\nInjected-Header: id.md'
+      const second = await write(ctx, 'w2', id)
+      expect(second.isError).toBe(false)
+      const secondMessage = await execFileAsync('git', ['-C', vault, 'log', '-1', '--format=%B'])
+      expect(secondMessage.stdout.trim().split(/\r?\n/)).toHaveLength(1)
+    } finally {
+      await rm(vault, { recursive: true, force: true })
+    }
+  })
+
   it('withdraws its tools/execute wrapper when the Loader fiber unloads', async () => {
     const vault = await mkdtemp(join(tmpdir(), 'dsh-git-vault-'))
     const ctx = await boot(vault)

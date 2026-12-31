@@ -9,7 +9,7 @@
  * @module @jacklika/dsh-memory-scope
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -94,13 +94,23 @@ function policyDenied(reason: string): ToolExecutionResult {
  * the calling agent's session id.
  * @param exec - the pending call carrying the optional agent.
  * @param configured - deployment's explicit stable key (`''` selects per-session).
- * @returns a sanitized key, or `''` when the call has no agent and no configured key.
+ * @returns a path-safe key, or `''` when the call has no agent and no configured key;
+ *   ids that need cleaning get a `~<readable>-<hash>` segment to avoid collisions.
  */
 function agentKey(exec: ToolDispatchExecution, configured: string): string {
   const raw = configured !== '' ? configured : exec.agent?.id
   if (raw === undefined) return ''
-  const cleaned = raw.replace(/[^A-Za-z0-9._-]+/g, '-')
-  return cleaned === '' ? 'agent' : cleaned
+  // Keep ordinary ids stable. A raw id that needs cleaning gets a readable
+  // prefix plus a hash of the original: two Unicode ids that sanitize to the
+  // same ASCII skeleton must never share a namespace. The leading `~` marks
+  // the derived form and cannot collide with a valid raw id.
+  if (/^[A-Za-z0-9._-]+$/.test(raw) && raw !== '.' && raw !== '..') return raw
+  const prefix = raw
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+    .slice(0, 32)
+  const hash = createHash('sha256').update(raw).digest('hex').slice(0, 16)
+  return `~${prefix === '' ? 'agent' : prefix}-${hash}`
 }
 
 /**
@@ -219,7 +229,8 @@ export function apply(ctx: Context, config: Config): void {
   if (resolved.sharedPrefixes.some(prefix => !prefix.endsWith('/'))) {
     throw new Error('memory-scope: every sharedPrefixes entry must end with "/"')
   }
-  if (resolved.agentKey !== '' && !/^[A-Za-z0-9._-]+$/.test(resolved.agentKey)) {
+  if (resolved.agentKey !== ''
+    && (resolved.agentKey === '.' || resolved.agentKey === '..' || !/^[A-Za-z0-9._-]+$/.test(resolved.agentKey))) {
     throw new Error('memory-scope: agentKey must be a single path segment of letters, digits, dot, underscore, or dash')
   }
   const names = new Set(resolved.toolNames)

@@ -51,6 +51,8 @@
 | 每月 | 用 `includeKeyword: false` 检查 `wiki_graph` 的链接结构，只在发现时开启关键词边 |
 | 每季 | 复核 `categories` 映射，退役已不再成立的决策笔记 |
 
+`wiki_index` 是管理工具；每月检查时需在 filesystem 行设置 `advancedTools: true`。Bundle 默认已带上下面这份关键词图稀疏配置；profile 示例只是把它们显式写出。
+
 ## 配置
 
 ```yaml

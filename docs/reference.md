@@ -20,8 +20,10 @@ Complete tool and configuration reference for the `@jacklika` memory suite. Pack
 | `memory_recall` | `memory-curator` | no | Recall prior notes; hides auto-capture noise |
 | `memory_capture` | `memory-curator` | yes | Capture a conclusion, with conflict detection |
 | `memory_correct` | `memory-curator` | yes | Replace one note under its current version |
-| `memory_forget` | `memory-curator` | yes | Archive one note under `archive/` |
+| `memory_forget` | `tool-memory-filesystem` | yes | Archive one note under `archive/` |
 | `memory_compact` | `memory-curator` | yes | Archive old captures or stale unlinked notes |
+
+`wiki_index`, `wiki_graph_audit`, and `wiki_graph_page` are management tools: they register only with `advancedTools: true` on `tool-memory-filesystem` or `tool-memory-graph`. The default Bundle keeps their packages and capability available without adding their schemas to the model request.
 
 ## Tool contracts
 
@@ -33,23 +35,23 @@ Complete tool and configuration reference for the `@jacklika` memory suite. Pack
 
 - `wiki_read(id, depth?)` — returns `{ id, frontmatter, body, links, linkedNotes, version, mtime, modifiedExternally }`. `version` is the SHA-1 of the raw note text and is the value to pass back as `baseVersion`.
 - `wiki_search(query, exactTitle?, maxResults?)` — returns `{ hits, total, truncated, fused, semantic }`; each hit carries `id`, `title`, `score`, `backlinks`, `expired`.
-- `wiki_index(under?, maxNotes?, includeTags?)` — returns `{ under, total, shown, truncated, directories, tags }`; `directories` is `[{ dir, count, notes }]`, `tags` is `[{ tag, count, notes }]`.
+- `wiki_index(under?, maxNotes?, includeTags?)` — available only with `advancedTools: true`. Returns `{ under, total, shown, truncated, directories, tags }`; `directories` is `[{ dir, count, notes }]`, `tags` is `[{ tag, count, notes }]`.
 - `wiki_write(id, content, mode?, baseVersion?, requireExisting?)` — returns `{ id, mode, bytes, version }`. `mode` is `append` or `overwrite`; `requireExisting` makes the write update-only.
 - `wiki_history(id, limit?)` — returns `{ commits: [{ hash, date, message, author }] }`.
 - `wiki_restore(id, hash, baseVersion)` — returns the written version; requires the current `version` as `baseVersion`.
+- `memory_forget(id, baseVersion)` — archives one note under `archive/<id>`; the note stays readable and is excluded from search/graph by default.
 
 ### Graph tools
 
 - `wiki_graph(id?, depth?, maxNodes?, maxEdges?, includeKeyword?)` — returns `{ nodes, edges, truncated, edgesTruncated, nodesTotal, nodesReturned, edgesTotal, edgesReturned, edgesDropped, effectiveMaxNodes, effectiveMaxEdges, excludedDirs }`. Explicit links have no `type`; keyword edges carry `type: 'keyword'`, `keywords`, and `weight`.
-- `wiki_graph_audit()` — returns `{ indexedNodes, checkedLinks, excludedDirsApplied, excludedNodesInIndex, excludedEdgeEndpoints, archiveNodesInIndex, archiveEdgeEndpoints, skippedEntries, scanStable, complete, archiveExcluded, snapshotId }`.
-- `wiki_graph_page(kind, id?, depth?, pageSize?, includeKeyword?, cursor?)` — returns `{ kind, nodes, edges, total, offset, pageSize, nextCursor, snapshotId, excludedDirs }`. Continue with `nextCursor` and the same `kind`, `id`, `depth`, and `includeKeyword`; a changed graph returns `stale graph snapshot`.
+- `wiki_graph_audit()` — available only with `advancedTools: true`. Returns `{ indexedNodes, checkedLinks, excludedDirsApplied, excludedNodesInIndex, excludedEdgeEndpoints, archiveNodesInIndex, archiveEdgeEndpoints, skippedEntries, scanStable, complete, archiveExcluded, snapshotId }`.
+- `wiki_graph_page(kind, id?, depth?, pageSize?, includeKeyword?, cursor?)` — available only with `advancedTools: true`. Returns `{ kind, nodes, edges, total, offset, pageSize, nextCursor, snapshotId, excludedDirs }`. Continue with `nextCursor` and the same `kind`, `id`, `depth`, and `includeKeyword`; a changed graph returns `stale graph snapshot`.
 
 ### Curation tools
 
 - `memory_recall(query, maxResults?)` — same hit shape as `wiki_search`; auto-capture notes are hidden and subtracted from `total`.
 - `memory_capture(title, summary, details?, tags?, id?, scope?, mode?, requireExisting?, conflictPolicy?, category?, supersedes?, source_session?, commit?, verified?)` — returns `{ written, id, mode, conflict, version, created?, updated?, committed?, category?, superseded?, supersedeErrors? }`. `category` files the note under `<notesDir>/<category>/`; `supersedes` archives the listed notes after the write.
 - `memory_correct(id, baseVersion, summary, details?, tags?)` — returns the same write fields with `mode: 'overwrite'` and `conflict: false`.
-- `memory_forget(id, baseVersion)` — returns `{ forgotten, id, archivedTo, version }`.
 - `memory_compact(scope?, maxAgeDays?, keepSessions?, dryRun?)` — returns `{ compacted, kept, archived, archivedIds }`; with `dryRun`, also `wouldArchive`.
 
 ### Semantic search
@@ -58,6 +60,8 @@ Complete tool and configuration reference for the `@jacklika` memory suite. Pack
 
 ## Configuration reference
 
+A profile row patch replaces the entire config object for that row; repeat every key the row still needs.
+
 ### Bundle patch defaults
 
 | Row | Key defaults |
@@ -65,9 +69,9 @@ Complete tool and configuration reference for the `@jacklika` memory suite. Pack
 | `memory-scope` | `role: 'scoped'`, `scopePrefix: 'agents'`, `sharedPrefixes: ['shared/']` |
 | `memory-queue` | `crossProcessLock: true`, `laneArgument: 'id'`, `toolNames: ['wiki_write', 'wiki_restore', 'memory_forget', 'memory_compact']` |
 | `memory-git` | `prefixes: ['shared/', 'agents/']`, `nestedRepo: 'init'`, `toolNames: ['wiki_write', 'wiki_restore', 'memory_forget']` |
-| `tool-memory-filesystem` | `vaultRoot: '.plugins/memory'`, `extensions: ['.md']`, `maxLinkDepth: 1`, `maxSearchResults: 20` |
+| `tool-memory-filesystem` | `vaultRoot: '.plugins/memory'`, `extensions: ['.md']`, `maxLinkDepth: 1`, `maxSearchResults: 20`, `advancedTools: false` |
 | `memory-curator` | `notesDir: 'shared/notes'`, `conflictPolicy: 'ask'`, `defaultScope: 'shared'` |
-| `tool-memory-graph` | `vaultRoot: '.plugins/memory'`, `maxDepth: 1`, `maxNodes: 200`, `maxEdges: 1000` |
+| `tool-memory-graph` | `vaultRoot: '.plugins/memory'`, `maxDepth: 1`, `maxNodes: 200`, `maxEdges: 1000`, `keywordEdges: true`, `keywordMaxDocFraction: 0.5`, `keywordEdgeTopK: 8`, `advancedTools: false` |
 | `tool-memory-vector` | disabled |
 
 ### tool-memory-filesystem
@@ -84,6 +88,7 @@ Complete tool and configuration reference for the `@jacklika` memory suite. Pack
 | `indexCacheSize` | `0` | Number of Vault search indexes cached between calls |
 | `bundleName` | `''` | Bundle name reported by `memory_runtime_info` |
 | `bundleVersion` | `''` | Bundle version reported by `memory_runtime_info` |
+| `advancedTools` | `false` | Register the `wiki_index` management tool |
 
 ### tool-memory-graph
 
@@ -106,6 +111,7 @@ Complete tool and configuration reference for the `@jacklika` memory suite. Pack
 | `keywordMaxDocFraction` | `1` | Drop terms shared by more than this fraction of notes |
 | `keywordEdgeTopK` | `0` | Mutual top-K keyword edges per note; `0` disables pruning |
 | `subgraphEdgeScope` | `'full'` | Subgraph keyword edges from the full list or the frontier |
+| `advancedTools` | `false` | Register `wiki_graph_audit` and `wiki_graph_page` |
 
 ### tool-memory-vector
 
@@ -132,10 +138,11 @@ Complete tool and configuration reference for the `@jacklika` memory suite. Pack
 | `vaultRoot` | `''` | Vault root hosting the lock directory |
 | `crossProcessLock` | `false` | Enable the cross-process `mkdir` lock |
 | `laneArgument` | `''` | Argument used as the lock lane |
-| `lockStaleMs` | `15000` | Age after which an unchanged lock is reclaimable |
+| `lockStaleMs` | `15000` | Age after which an unchanged lock becomes eligible for stale-lock reclaim |
 | `lockHeartbeatMs` | `2000` | Heartbeat write interval |
 | `lockTimeoutMs` | `30000` | Maximum wait for the lock |
 | `lockRetryMs` | `100` | Retry interval while waiting |
+| `reclaimForeignLocks` | `false` | Reclaim stale locks owned by another host without PID verification |
 
 ### memory-git
 
@@ -149,7 +156,7 @@ Complete tool and configuration reference for the `@jacklika` memory suite. Pack
 | `autoInit` | `true` | Create a Vault-local repository when missing |
 | `authorName` | `'dsh-memory-git'` | Command-local commit author name |
 | `authorEmail` | `'dsh-memory-git@localhost'` | Command-local commit author email |
-| `commitPrefix` | `'wiki_write'` | Commit subject prefix |
+| `commitPrefix` | `'wiki_write'` | Commit subject prefix; line breaks are folded |
 | `indexLockRetries` | `30` | `index.lock` retry attempts |
 | `indexLockRetryMs` | `100` | `index.lock` retry interval |
 
@@ -208,7 +215,7 @@ Complete tool and configuration reference for the `@jacklika` memory suite. Pack
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--vault` | `<cwd>/.plugins/memory/` | Vault root served over stdio |
+| `--vault` | `<cwd>/.plugins/memory/` | Vault root served over stdio; `DSH_MEMORY_VAULT` overrides the default when the flag is absent |
 | `--max-link-depth` | `1` | Link depth followed by reads |
 | `--notes-dir` | `shared/notes` | Shared zone for MCP `memory_capture` |
 
@@ -218,6 +225,8 @@ Complete tool and configuration reference for the `@jacklika` memory suite. Pack
 |---|---|---|
 | `DSH_MEMORY_CONFLICT_POLICY` | `memory-curator` | `ask` or `skip`; relaxes the default for headless runs and can never tighten a configured `skip` |
 | `DSH_MEMORY_EMBEDDING_API_KEY` | `tool-memory-vector` | Bearer token for the embeddings endpoint |
+| `DSH_MEMORY_VAULT` | filesystem, graph, vector, queue, git, MCP | Overrides the default Vault location; an explicit non-default `vaultRoot` still wins |
+| `DSH_MEMORY_TIMEZONE` | memory-time consumers | IANA zone for generated timestamps; defaults to Asia/Shanghai |
 | `DSH_HOME`, `DSH_PROFILE`, `DSH_PROFILE_DIR`, `DSH_SESSION_ID` | Harness | Runtime facts reported by `memory_runtime_info` |
 
 ## Status fields

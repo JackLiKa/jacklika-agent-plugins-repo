@@ -94,6 +94,11 @@ export interface Config {
   indexCacheSize?: number
   bundleName?: string
   bundleVersion?: string
+  /**
+   * Expose management tools such as `wiki_index`. The default surface keeps
+   * only the read/write/search/history tools; advanced tools are opt-in.
+   */
+  advancedTools?: boolean
 }
 
 /** Schemastery configuration for the filesystem memory tool consumer. */
@@ -108,6 +113,7 @@ export const Config: z<Config> = z.object({
   indexCacheSize: z.number().default(0),
   bundleName: z.string().default(''),
   bundleVersion: z.string().default(''),
+  advancedTools: z.boolean().default(false),
 })
 
 /** The shape after schemastery applied the defaults; `vaultRoot` is `''` when unset. */
@@ -126,10 +132,19 @@ export function resolveMemoryVaultRoot(
   exec: Pick<ToolRunContext, 'agent'>,
 ): string {
   const sessionCwd = exec.agent?.session.header.cwd ?? process.cwd()
-  if (vaultRoot === undefined || vaultRoot === '') {
+  const configured = vaultRoot?.trim() ?? ''
+  const envVault = process.env.DSH_MEMORY_VAULT?.trim() ?? ''
+  // The environment override targets the two shipped defaults. A caller that
+  // names its own relative or absolute root keeps that choice.
+  const useEnv = envVault !== '' && (
+    configured === ''
+    || configured === '.plugins/memory'
+  )
+  const effective = useEnv ? envVault : configured
+  if (effective === '') {
     return join(sessionCwd, '.dsh', 'memory')
   }
-  return isAbsolute(vaultRoot) ? vaultRoot : resolve(sessionCwd, vaultRoot)
+  return isAbsolute(effective) ? effective : resolve(sessionCwd, effective)
 }
 
 async function runtimePackageIdentity(): Promise<{ name: string; version: string; modulePath: string; moduleFingerprint: string }> {
@@ -1201,86 +1216,89 @@ export function apply(ctx: Context, config: Config): void {
     },
   })))
 
-  ctx.effect(() => ctx.tools.register(defineTool({
-    name: 'wiki_index',
-    description: 'Read-only grouped index of the vault: notes grouped by directory and, optionally, by frontmatter tag. Use it to see how the vault is organized before searching, instead of scanning every note. Archive directories stay excluded by default. Pass under to limit the index to one subtree. Returns { under, total, shown, truncated, directories, tags }: total counts matching notes before the cap, shown is how many are listed, directories is [{ dir, count, notes: [{ id, title }] }] sorted by dir, and tags is [{ tag, count, notes: [id] }] sorted by tag.',
-    parameters: {
-      under: {
-        type: 'string',
-        description: 'Optional vault-relative directory prefix that limits the index, for example "shared/notes/acceptance".',
+  if (resolved.advancedTools) {
+    ctx.effect(() => ctx.tools.register(defineTool({
+      name: 'wiki_index',
+      description: 'Read-only grouped index of the vault: notes grouped by directory and, optionally, by frontmatter tag. Use it to see how the vault is organized before searching, instead of scanning every note. Archive directories stay excluded by default. Pass under to limit the index to one subtree. Returns { under, total, shown, truncated, directories, tags }: total counts matching notes before the cap, shown is how many are listed, directories is [{ dir, count, notes: [{ id, title }] }] sorted by dir, and tags is [{ tag, count, notes: [id] }] sorted by tag.',
+      parameters: {
+        under: {
+          type: 'string',
+          description: 'Optional vault-relative directory prefix that limits the index, for example "shared/notes/acceptance".',
+        },
+        maxNotes: {
+          type: 'integer',
+          description: 'Optional cap on listed notes; overrides the configured maxIndexNotes. Use a higher value only with a narrow under prefix.',
+        },
+        includeTags: {
+          type: 'boolean',
+          description: 'Include the tag grouping. Defaults to true.',
+        },
       },
-      maxNotes: {
-        type: 'integer',
-        description: 'Optional cap on listed notes; overrides the configured maxIndexNotes. Use a higher value only with a narrow under prefix.',
+      output: {
+        schema: { type: 'json' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
       },
-      includeTags: {
-        type: 'boolean',
-        description: 'Include the tag grouping. Defaults to true.',
-      },
-    },
-    output: {
-      schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-    },
-    async execute(args, exec) {
-      const vaultRoot = vaultRootFor(exec)
-      const index = await buildIndexMaybeCached(vaultRoot, resolved.extensions, resolved.indexHiddenDirs, resolved.excludeDirs, resolved.indexCacheSize, skipLogger(ctx, vaultRoot))
-      let under: string | undefined
-      if (typeof args.under === 'string' && args.under.trim() !== '') {
-        under = args.under.trim().replace(/\/+$/, '')
-        if (under === '' || under.startsWith('/') || under.includes('\\') || isAbsolute(under)) {
-          throw new Error(`tool-memory-filesystem: invalid under ${JSON.stringify(args.under)}: under must be a vault-relative directory path`)
-        }
-        if (under.split('/').some(segment => segment === '..' || segment === '.')) {
-          throw new Error(`tool-memory-filesystem: invalid under ${JSON.stringify(args.under)}: under must not contain "." or ".." segments`)
-        }
-      }
-      const cap = typeof args.maxNotes === 'number' && Number.isInteger(args.maxNotes) && args.maxNotes >= 1
-        ? args.maxNotes
-        : resolved.maxIndexNotes
-      const ids = [...index.keys()]
-        .filter(id => under === undefined || id.startsWith(`${under}/`))
-        .sort(codeUnitCompare)
-      const listed = ids.slice(0, cap)
-      const directories = new Map<string, { id: string; title: string }[]>()
-      for (const id of listed) {
-        const note = index.get(id)
-        if (note === undefined) continue
-        const slash = id.lastIndexOf('/')
-        const dir = slash === -1 ? '' : id.slice(0, slash)
-        const bucket = directories.get(dir)
-        if (bucket === undefined) directories.set(dir, [{ id, title: note.title }])
-        else bucket.push({ id, title: note.title })
-      }
-      const result: Record<string, unknown> = {
-        under: under ?? null,
-        total: ids.length,
-        shown: listed.length,
-        truncated: listed.length < ids.length,
-        directories: [...directories.entries()]
-          .sort((a, b) => codeUnitCompare(a[0], b[0]))
-          .map(([dir, notes]) => ({ dir, count: notes.length, notes })),
-      }
-      if (args.includeTags !== false) {
-        const tags = new Map<string, string[]>()
-        for (const id of listed) {
-          const raw = index.get(id)?.frontmatter.tags
-          const values = Array.isArray(raw) ? raw.filter((tag): tag is string => typeof tag === 'string') : typeof raw === 'string' ? [raw] : []
-          for (const tag of values) {
-            const key = tag.trim()
-            if (key === '') continue
-            const bucket = tags.get(key)
-            if (bucket === undefined) tags.set(key, [id])
-            else bucket.push(id)
+      async execute(args, exec) {
+        const vaultRoot = vaultRootFor(exec)
+        const index = await buildIndexMaybeCached(vaultRoot, resolved.extensions, resolved.indexHiddenDirs, resolved.excludeDirs, resolved.indexCacheSize, skipLogger(ctx, vaultRoot))
+        let under: string | undefined
+        if (typeof args.under === 'string' && args.under.trim() !== '') {
+          under = args.under.trim().replace(/\/+$/, '')
+          if (under === '' || under.startsWith('/') || under.includes('\\') || isAbsolute(under)) {
+            throw new Error(`tool-memory-filesystem: invalid under ${JSON.stringify(args.under)}: under must be a vault-relative directory path`)
+          }
+          if (under.split('/').some(segment => segment === '..' || segment === '.')) {
+            throw new Error(`tool-memory-filesystem: invalid under ${JSON.stringify(args.under)}: under must not contain "." or ".." segments`)
           }
         }
-        result.tags = [...tags.entries()]
-          .sort((a, b) => codeUnitCompare(a[0], b[0]))
-          .map(([tag, notes]) => ({ tag, count: notes.length, notes }))
-      }
-      return result as unknown as JsonValue
-    },
-  })))
+        const cap = typeof args.maxNotes === 'number' && Number.isInteger(args.maxNotes) && args.maxNotes >= 1
+          ? args.maxNotes
+          : resolved.maxIndexNotes
+        const ids = [...index.keys()]
+          .filter(id => under === undefined || id.startsWith(`${under}/`))
+          .sort(codeUnitCompare)
+        const listed = ids.slice(0, cap)
+        const directories = new Map<string, { id: string; title: string }[]>()
+        for (const id of listed) {
+          const note = index.get(id)
+          if (note === undefined) continue
+          const slash = id.lastIndexOf('/')
+          const dir = slash === -1 ? '' : id.slice(0, slash)
+          const bucket = directories.get(dir)
+          if (bucket === undefined) directories.set(dir, [{ id, title: note.title }])
+          else bucket.push({ id, title: note.title })
+        }
+        const result: Record<string, unknown> = {
+          under: under ?? null,
+          total: ids.length,
+          shown: listed.length,
+          truncated: listed.length < ids.length,
+          directories: [...directories.entries()]
+            .sort((a, b) => codeUnitCompare(a[0], b[0]))
+            .map(([dir, notes]) => ({ dir, count: notes.length, notes })),
+        }
+        if (args.includeTags !== false) {
+          const tags = new Map<string, string[]>()
+          for (const id of listed) {
+            const raw = index.get(id)?.frontmatter.tags
+            const values = Array.isArray(raw) ? raw.filter((tag): tag is string => typeof tag === 'string') : typeof raw === 'string' ? [raw] : []
+            for (const tag of values) {
+              const key = tag.trim()
+              if (key === '') continue
+              const bucket = tags.get(key)
+              if (bucket === undefined) tags.set(key, [id])
+              else bucket.push(id)
+            }
+          }
+          result.tags = [...tags.entries()]
+            .sort((a, b) => codeUnitCompare(a[0], b[0]))
+            .map(([tag, notes]) => ({ tag, count: notes.length, notes }))
+        }
+        return result as unknown as JsonValue
+      },
+    })))
+
+  }
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'wiki_history',

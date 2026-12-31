@@ -33,7 +33,7 @@ function resultText(result: { content: { type: string; text?: string }[] }): str
  * @param vaultRoot - absolute path to the vault root.
  * @returns the booted context.
  */
-async function boot(vaultRoot: string, extraConfig: string[] = []): Promise<Context> {
+async function boot(vaultRoot: string, extraConfig: string[] = [], advancedTools = true): Promise<Context> {
   root = await mkdtemp(join(tmpdir(), 'dsh-graph-loader-'))
   const configPath = join(root, 'cordis.yml')
   await writeFile(configPath, [
@@ -43,6 +43,7 @@ async function boot(vaultRoot: string, extraConfig: string[] = []): Promise<Cont
     "- name: '@jacklika/dsh-tool-memory-graph'",
     '  config:',
     `    vaultRoot: ${vaultRoot}`,
+    ...advancedTools ? ['    advancedTools: true'] : [],
     ...extraConfig,
     '',
   ].join('\n'))
@@ -141,6 +142,16 @@ describe('tool-memory-graph real Loader composition through cordis.yml', () => {
     expect(names).toContain('wiki_graph')
     expect(names).toContain('wiki_graph_audit')
     expect(names).toContain('wiki_graph_page')
+  })
+
+  it('hides the audit and paging tools from the default surface', async () => {
+    const vault = await mkdtemp(join(tmpdir(), 'dsh-graph-default-'))
+    vaults.push(vault)
+    const ctx = await boot(vault, [], false)
+    const names = ctx.tools.schemas().map(schema => schema.name)
+    expect(names).toContain('wiki_graph')
+    expect(names).not.toContain('wiki_graph_audit')
+    expect(names).not.toContain('wiki_graph_page')
   })
 
   it('withdraws wiki_graph when its Loader fiber unloads', async () => {
@@ -527,7 +538,7 @@ describe('tool-memory-graph real Loader composition through cordis.yml', () => {
       await fresh.plugin(SystemPrompt)
       await fresh.plugin(ToolRuntime)
       await fresh.plugin(ToolExecutor)
-      await fresh.plugin(ToolMemoryGraph, { vaultRoot: vault })
+      await fresh.plugin(ToolMemoryGraph, { vaultRoot: vault, advancedTools: true })
       const second = await fresh.tools.execute({
         signal: new AbortController().signal, callId: ToolCallId('fresh-page-second'),
         name: 'wiki_graph_page', arguments: { kind: 'nodes', pageSize: 1, cursor },

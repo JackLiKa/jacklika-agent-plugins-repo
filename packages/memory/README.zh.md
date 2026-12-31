@@ -40,7 +40,7 @@ dsh plugin --profile memory add @jacklika/dsh-memory@0.1.7-rc.44
     model: nomic-embed-text
 ```
 
-Bundle patch 默认把 vault 设在 `<会话 cwd>/.plugins/memory/`；可在 profile patch 中覆盖 `tool-memory-filesystem`、`memory-queue`、`memory-git` 与 `tool-memory-graph` 的 `vaultRoot`。
+Bundle patch 默认把 vault 设在 `<会话 cwd>/.plugins/memory/`；可在 profile patch 中覆盖 `tool-memory-filesystem`、`memory-queue`、`memory-git` 与 `tool-memory-graph` 的 `vaultRoot`。`DSH_MEMORY_VAULT` 可一次性覆盖所有记忆行的默认位置，是跨项目或共享 Vault 最简单的部署方式。`DSH_MEMORY_TIMEZONE` 指定生成时间戳的 IANA 时区，默认是 Asia/Shanghai。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
@@ -50,14 +50,16 @@ bundle 的实质是 `cordis.patch.yml`，由 `dsh.bundle.patch` 清单字段声�
 1. `memory-scope` 把私有 `wiki_write` 的 id 重写到 `agents/<agent key>/` 命名空间，使不同 agent 在结构上不可能撞车；`shared/` 前缀直接放行。
 2. `memory-queue` 用 `mkdir` 锁与心跳计数器判活串行化同 lane 的写，使不同进程无法交错。
 3. `memory-git` 在锁内提交 `shared/` 和 `agents/` 写入、历史恢复与归档移动；`nestedRepo: 'init'` 把 vault 历史保存在 vault 自己的 `.git` 中，绝不进入外层项目仓库。
-4. `tool-memory-filesystem` 拥有 vault 本体：只读的 `memory_runtime_info` 身份/写入预检、`wiki_read`、`wiki_search`、`wiki_index` 目录/标签分组索引、`wiki_write`、原子发布、可选 `baseVersion` 冲突检测、`wiki_history` 与 `wiki_restore`。
-5. `tool-memory-graph` 提供 `wiki_graph` 查询、只读的归档隔离检查 `wiki_graph_audit`，以及通过快照校验的限量分页 `wiki_graph_page`。派生关键词边可按调用（`includeKeyword`）或配置（`keywordEdges`）关闭；保留时可用 `keywordMaxDocFraction`/`keywordEdgeTopK` 稀疏化。
-6. `memory-curator` 注册 `memory_recall`、`memory_capture`、`memory_correct`、`memory_forget` 与 `memory_compact`；逐回合自动捕获笔记不会出现在 `memory_recall` 中，并可通过 `memory_compact`  aged out。配置 curator 的 `categories` 会按标签把捕获路由进 `<notesDir>/<category>/`，使大型 `shared/notes/` 保持可浏览；`memory_capture` 也可在单次调用中显式传 `category`。
+4. `tool-memory-filesystem` 拥有 vault 本体：只读的 `memory_runtime_info` 身份/写入预检、`wiki_read`、`wiki_search`、`wiki_write`、原子发布、可选 `baseVersion` 冲突检测、`wiki_history`、`wiki_restore` 与 `memory_forget`。管理索引 `wiki_index` 仅在 `advancedTools: true` 时注册。
+5. `tool-memory-graph` 提供 `wiki_graph` 查询。归档隔离检查 `wiki_graph_audit` 与通过快照校验的限量分页 `wiki_graph_page` 位于 `advancedTools: true` 后面。Bundle 保留关键词边，但默认稀疏化（`keywordMaxDocFraction: 0.5`、`keywordEdgeTopK: 8`）；单次调用的 `includeKeyword` 仍可控制是否遍历关键词边。
+6. `memory-curator` 注册 `memory_recall`、`memory_capture`、`memory_correct` 与 `memory_compact`；逐回合自动捕获笔记不会出现在 `memory_recall` 中，并可通过 `memory_compact`  aged out。配置 curator 的 `categories` 会按标签把捕获路由进 `<notesDir>/<category>/`，使大型 `shared/notes/` 保持可浏览；`memory_capture` 也可在单次调用中显式传 `category`。
 7. frontmatter 中的 `expires` 会在读取与搜索结果中暴露为 `expired` 标志；过期笔记不会自动删除。
 8. `wiki_search` 返回 `fused` 与 `semantic`，让调用方知道是否成功融合了语义排序；语义失败时无改动地回退到纯词法排序。
 9. `memory_capture` 与 `memory_correct` 接受可选的 `source_session`、`commit`、`verified` 来源字段。
 
-`tool-memory-vector` 默认禁用，因为它需要外部 embeddings 端点。所有 git 提交都是本地的；不会推送。
+`tool-memory-vector` 默认禁用，因为它需要外部 embeddings 端点；启用后增加一个工具。所有 git 提交都是本地的；不会推送。
+
+默认模型工具面是 12 个工具：filesystem 的七个核心工具、curator 的四个工具，以及 `wiki_graph`。在 filesystem 和 graph 行开启 `advancedTools` 后恢复 `wiki_index`、`wiki_graph_audit`、`wiki_graph_page`（共 15 个工具），能力没有删除。
 
 <a id="model-experience"></a>
 ## 模型体验

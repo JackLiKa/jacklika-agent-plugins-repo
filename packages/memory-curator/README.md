@@ -1,6 +1,6 @@
 # @jacklika/dsh-memory-curator
 
-Curator tools for the DSH memory vault. This package is a member of the `@jacklika/dsh-memory` Bundle; do not install it directly.
+Curator tools for the DSH memory vault. This package is a member of the `@jacklika/dsh-memory` Bundle; do not install it directly. It calls `wiki_read`, `wiki_search`, `wiki_write`, and `memory_forget`, which are registered by `tool-memory-filesystem`.
 
 ## Tools
 
@@ -9,7 +9,6 @@ Curator tools for the DSH memory vault. This package is a member of the `@jackli
 
 - `memory_correct(id, baseVersion, summary, details?, tags?)` — Read an existing note with `wiki_read`, then submit its exact `id`, returned `version`, and complete replacement summary. It never appends, chooses by title, or creates a missing note. A stale version fails without writing; omitted tags and other frontmatter fields survive. A `summary` that begins with a Markdown heading is used as-is without a prepended `# <title>` heading. Returns the same write fields as `memory_capture`, with `mode: 'overwrite'` and `conflict: false`. DSH writes still follow the configured queue and git audit path.
 
-- `memory_forget(id, baseVersion)` — Move a curated note into the vault archive area (`archive/<original-relative-path>`). The note is not deleted; it can still be read directly, but `wiki_search` and `wiki_graph` exclude it by default. Requires the current `version` from `wiki_read`; a stale version fails closed. The move is committed by `memory-git` when configured.
 
 - `memory_compact(scope?, maxAgeDays?, keepSessions?, dryRun?)` — Archive notes. With the default `scope: 'auto-capture'` it archives old per-turn auto-capture notes, keeping only the most recent sessions (disabled by default; enable with `autoCaptureCompact: { enabled: true, keepSessions: N }` in the curator config). With `scope: 'stale'` it archives any note that is both older than `maxAgeDays` (required, ≥ 1) and has no inbound `[[links]]` — link presence is derived from the active `wiki_graph` link edges, so the graph tool must be installed for stale passes. The pass requests explicit link edges only (`includeKeyword: false`), so a dense derived keyword graph neither changes the decision nor inflates the nested result. Stale compaction needs no curator config beyond the parameters. The pass is idempotent: repeated runs produce no duplicate archives. It respects the same cross-process lock lane as other mutation tools. Pass `dryRun: true` to preview the selection — it returns `{ compacted: true, dryRun: true, enabled, kept, archived: 0, archivedIds: [], wouldArchive }` and archives nothing. `dryRun` is not gated by `autoCaptureCompact.enabled`, and a per-call `keepSessions` previews a hypothetical retention count before the feature is configured.
 

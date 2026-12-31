@@ -299,6 +299,11 @@ describe('dsh-memory whole-chain composition through the shipped cordis.patch.ym
     expect(names).toContain('wiki_graph')
     expect(names).toContain('memory_capture')
     expect(names).toContain('memory_recall')
+    // The shipped patch keeps management tools behind advancedTools.
+    expect(names).not.toContain('wiki_index')
+    expect(names).not.toContain('wiki_graph_audit')
+    expect(names).not.toContain('wiki_graph_page')
+    expect(names).toHaveLength(12)
     // The shipped patch disables the vector row, so its tool never registers.
     expect(names).not.toContain('wiki_semantic_search')
 

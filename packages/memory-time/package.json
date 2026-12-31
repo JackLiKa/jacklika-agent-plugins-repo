@@ -1,6 +1,6 @@
 {
   "name": "@jacklika/dsh-memory-time",
-  "description": "Shared timestamp formatting for the dsh-memory suite. Emits ISO-like Asia/Shanghai (+08:00) strings used in note frontmatter and append headings.",
+  "description": "Shared timestamp formatting for the dsh-memory suite. Emits ISO-like local timestamps with an explicit offset, defaulting to Asia/Shanghai and configurable via DSH_MEMORY_TIMEZONE.",
   "version": "0.1.0-alpha.0",
   "publishConfig": {
     "access": "public"

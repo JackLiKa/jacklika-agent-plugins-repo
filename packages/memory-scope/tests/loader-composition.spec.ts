@@ -186,6 +186,27 @@ describe('memory-scope real Loader composition through cordis.yml', () => {
     expect((JSON.parse(resultText(r3)) as { id: string }).id).toBe('agents/agent-1/notes/y.md')
   })
 
+  it('keeps distinct Unicode agent ids in distinct namespaces', async () => {
+    const vault = await mkdtemp(join(tmpdir(), 'dsh-scope-vault-'))
+    try {
+      const ctx = await boot(vault)
+      const written: Array<{ agent: string, id: string }> = []
+      for (const [index, agentId] of ['Ägent', 'ägent'].entries()) {
+        const result = await write(ctx, `unicode-${index}`, 'notes/collision.md', agentId, vault)
+        if (result.isError) throw new Error(`expected Unicode agent write success: ${result.error.message}`)
+        const out = JSON.parse(resultText(result)) as { id: string }
+        expect(out.id.startsWith('agents/~')).toBe(true)
+        written.push({ agent: agentId, id: out.id })
+      }
+      expect(written[0]!.id).not.toBe(written[1]!.id)
+      for (const entry of written) {
+        expect(await readFile(join(vault, entry.id), 'utf8')).toContain(`from ${entry.agent}`)
+      }
+    } finally {
+      await rm(vault, { recursive: true, force: true })
+    }
+  })
+
   it('withdraws its tools/execute wrapper when the Loader fiber unloads', async () => {
     const vault = await mkdtemp(join(tmpdir(), 'dsh-scope-vault-'))
     const ctx = await boot(vault)

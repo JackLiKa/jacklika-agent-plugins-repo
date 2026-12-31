@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm-qoder/README.md
-README.md: db2eb2355e46a9b47b75ff33db2cfc532dde88dc
-README.zh.md: 4300c14ca4bc3f13d139b5c46ab50115c14ee756
+README.md: de33c545f937c1036a9434c6df04713e46a4eac4
+README.zh.md: a573c089307048ea35cef5d1f9f51b727b6b2e23
